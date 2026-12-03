@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "git-veil"
-version = "0.20.1"
+version = "0.20.2"
 dependencies = [
  "age",
  "anyhow",
