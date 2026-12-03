@@ -24,8 +24,10 @@ command = "mdbook-mermaid"
 # of the Pages host. mdBook emits root-relative asset URLs only when
 # `site-url` is set; leaving it unset keeps every generated link relative,
 # which is what a subpath deployment needs.
-default-theme = "light"
-preferred-dark-theme = "navy"
+# default-theme + preferred-dark-theme both point at Ayu so the picker's
+# Auto entry resolves to Ayu in light and dark system modes.
+default-theme = "ayu"
+preferred-dark-theme = "ayu"
 git-repository-url = "https://github.com/prompt-cult/git-veil"
 edit-url-template = "https://github.com/prompt-cult/git-veil/edit/main/docs/src/{path}"
 # docs/src/design.md carries the algorithm listings as display-math blocks
