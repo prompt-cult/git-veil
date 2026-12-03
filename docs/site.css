@@ -142,3 +142,12 @@ html.ayu .hljs-tag {
   background: var(--bg);
   color: var(--fg);
 }
+
+/* The banner logo (assets/git-veil.svg) is navy-on-transparent: crisp on the
+ * light themes, invisible under every dark one (navy, coal, and the default
+ * ayu). Colour-invert it under the dark themes — geometry and transparency
+ * survive the filter, the navy ink flips to pale blue, and the wordmark reads
+ * again. Light themes keep the original navy-on-transparent art. */
+:is(html.navy, html.coal, html.ayu) .content img[src$="git-veil.svg"] {
+  filter: invert(1) hue-rotate(180deg);
+}
