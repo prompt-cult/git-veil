@@ -19,7 +19,11 @@ exclude = [".tmp/*", ".idea/*"]
 age = { version = "0.12", features = ["armor"] }
 
 # Ed25519 signing (RFC 8032)
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+# ed25519-dalek 3's SigningKey::generate takes a rand_core 0.10 CryptoRng;
+# getrandom's SysRng wrapped in UnwrapErr is the OS-entropy source (already
+# in the tree via the rand 0.10 stack).
+getrandom = "0.4"
 
 # CLI ("string" feature lets the manpages generator pass runtime-computed
 # subcommand names to Command::name)

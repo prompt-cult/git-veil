@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand::thread_rng;
+use getrandom::{rand_core::UnwrapErr, SysRng};
 
 use crate::keyring::END_MARKER;
 
@@ -10,8 +10,7 @@ use crate::keyring::END_MARKER;
 /// Returns (signing_key, verifying_key_string) where verifying_key_string is
 /// a hex-encoded Ed25519 verifying key.
 pub fn generate_signing_keypair() -> (SigningKey, String) {
-    let mut rng = thread_rng();
-    let signing_key = SigningKey::generate(&mut rng);
+    let signing_key = SigningKey::generate(&mut UnwrapErr(SysRng));
     let verifying_key = signing_key.verifying_key();
     (signing_key, hex::encode(verifying_key.to_bytes()))
 }
