@@ -34,6 +34,10 @@ Function BroadcastEnvironmentChange
   System::Call 'user32::SendMessageTimeout(i 0xffff, i ${WM_SETTINGCHANGE}, i 0, t "Environment", i 0, i 1000, *i .r0)'
 FunctionEnd
 
+Function un.BroadcastEnvironmentChange
+  System::Call 'user32::SendMessageTimeout(i 0xffff, i ${WM_SETTINGCHANGE}, i 0, t "Environment", i 0, i 1000, *i .r0)'
+FunctionEnd
+
 Function AddToPath
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
   ${StrStr} $1 $0 "$INSTDIR"
@@ -48,14 +52,14 @@ Function AddToPath
   ${EndIf}
 FunctionEnd
 
-Function RemoveFromPath
+Function un.RemoveFromPath
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
   ${StrRep} $1 $0 ";$INSTDIR" ""
   ${StrRep} $1 $1 "$INSTDIR;" ""
   ${StrRep} $1 $1 "$INSTDIR" ""
   ${If} $1 != $0
     WriteRegExpandStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" $1
-    Call BroadcastEnvironmentChange
+    Call un.BroadcastEnvironmentChange
   ${EndIf}
 FunctionEnd
 
@@ -73,7 +77,7 @@ Section "git-veil" SecMain
 SectionEnd
 
 Section "Uninstall"
-  Call RemoveFromPath
+  Call un.RemoveFromPath
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\git-veil"
   Delete "$INSTDIR\git-veil.exe"
   Delete "$INSTDIR\uninstall.exe"
