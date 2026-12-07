@@ -3,6 +3,7 @@ Unicode True
 !include StrFunc.nsh
 ${StrStr}
 ${StrRep}
+${un.StrRep}
 
 !ifndef VERSION
   !error "VERSION is required"
@@ -54,9 +55,9 @@ FunctionEnd
 
 Function un.RemoveFromPath
   ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path"
-  ${StrRep} $1 $0 ";$INSTDIR" ""
-  ${StrRep} $1 $1 "$INSTDIR;" ""
-  ${StrRep} $1 $1 "$INSTDIR" ""
+  ${un.StrRep} $1 $0 ";$INSTDIR" ""
+  ${un.StrRep} $1 $1 "$INSTDIR;" ""
+  ${un.StrRep} $1 $1 "$INSTDIR" ""
   ${If} $1 != $0
     WriteRegExpandStr HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "Path" $1
     Call un.BroadcastEnvironmentChange
