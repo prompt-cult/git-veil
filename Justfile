@@ -1,5 +1,6 @@
 # git-veil release cycle automation.
-# The GitHub Releases build (release.yml on tag push) is unchanged.
+# The GitHub Releases build (release.yml on tag push) publishes EXE, MSI,
+# NSIS installer, portable ZIP, and platform binaries.
 # This automates the rest: bump -> tag -> push -> wait for release -> tap update -> local verify.
 
 set windows-shell := ["cmd", "/c"]

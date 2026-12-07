@@ -73,6 +73,10 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Install NSIS
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+
       - name: Install WiX Toolset
         shell: pwsh
         run: dotnet tool install --global wix --version 7.0.1
@@ -80,6 +84,10 @@ jobs:
       - name: Build MSI
         shell: pwsh
         run: .\scripts\build-msi.ps1 -OutputDirectory release-dist
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: .\scripts\build-nsis.ps1 -OutputDirectory release-dist
 
       - name: Stage MSI with stable release asset name
         shell: pwsh
@@ -89,6 +97,11 @@ jobs:
           Copy-Item $msi.FullName git-veil-windows-x86_64.msi
           $hash = (Get-FileHash -Algorithm SHA256 git-veil-windows-x86_64.msi).Hash.ToLower()
           "$hash  git-veil-windows-x86_64.msi" | Set-Content -NoNewline git-veil-windows-x86_64.msi.sha256
+          $nsis = Get-ChildItem release-dist\*-setup.exe | Select-Object -First 1
+          if ($null -eq $nsis) { throw 'The NSIS build produced no installer.' }
+          Copy-Item $nsis.FullName git-veil-windows-x86_64-setup.exe
+          $nsisHash = (Get-FileHash -Algorithm SHA256 git-veil-windows-x86_64-setup.exe).Hash.ToLower()
+          "$nsisHash  git-veil-windows-x86_64-setup.exe" | Set-Content -NoNewline git-veil-windows-x86_64-setup.exe.sha256
           Copy-Item target\x86_64-pc-windows-msvc\release\git-veil.exe git-veil-windows-x86_64.exe
           $exeHash = (Get-FileHash -Algorithm SHA256 git-veil-windows-x86_64.exe).Hash.ToLower()
           "$exeHash  git-veil-windows-x86_64.exe" | Set-Content -NoNewline git-veil-windows-x86_64.exe.sha256
@@ -119,6 +132,25 @@ jobs:
             if ($uninstall.ExitCode -notin @(0, 3010)) { throw "MSI uninstall failed: $($uninstall.ExitCode)" }
           }
 
+      - name: Install NSIS installer and run installed executable
+        shell: pwsh
+        run: |
+          $installer = Join-Path $PWD 'git-veil-windows-x86_64-setup.exe'
+          $install = Start-Process $installer -ArgumentList @('/S') -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS install failed: $($install.ExitCode)" }
+          try {
+            $installed = Join-Path $env:ProgramFiles 'git-veil\git-veil.exe'
+            if (-not (Test-Path $installed)) { throw 'NSIS did not install the executable.' }
+            & $installed --version
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS-installed executable failed.' }
+            if ((Get-FileHash $installed).Hash -ne (Get-FileHash 'git-veil-windows-x86_64.exe').Hash) { throw 'NSIS-installed binary differs from release executable.' }
+          } finally {
+            $uninstaller = Join-Path $env:ProgramFiles 'git-veil\uninstall.exe'
+            $uninstall = Start-Process $uninstaller -ArgumentList @('/S') -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall failed: $($uninstall.ExitCode)" }
+          }
+          if (Test-Path (Join-Path $env:ProgramFiles 'git-veil\git-veil.exe')) { throw 'NSIS executable remains after uninstall.' }
+
       - name: Upload MSI workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -126,6 +158,8 @@ jobs:
           path: |
             git-veil-windows-x86_64.msi
             git-veil-windows-x86_64.msi.sha256
+            git-veil-windows-x86_64-setup.exe
+            git-veil-windows-x86_64-setup.exe.sha256
             git-veil-windows-x86_64.exe
             git-veil-windows-x86_64.exe.sha256
             git-veil-windows-x86_64-portable.zip

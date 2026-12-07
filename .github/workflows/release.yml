@@ -240,11 +240,11 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          for asset in git-veil-linux-x86_64 git-veil-macos-x86_64 git-veil-macos-aarch64 git-veil-man-pages.tar.gz git-veil-windows-x86_64.exe git-veil-windows-x86_64.msi git-veil-windows-x86_64-portable.zip; do
+          for asset in git-veil-linux-x86_64 git-veil-macos-x86_64 git-veil-macos-aarch64 git-veil-man-pages.tar.gz git-veil-windows-x86_64.exe git-veil-windows-x86_64.msi git-veil-windows-x86_64-setup.exe git-veil-windows-x86_64-portable.zip; do
             test -f "$asset"
             test -f "$asset.sha256"
             sha256sum -c "$asset.sha256"
           done
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 14
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 16
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --notes-file "$RUNNER_TEMP/release-notes.md" ./*
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
