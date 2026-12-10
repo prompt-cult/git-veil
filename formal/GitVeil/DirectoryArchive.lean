@@ -101,6 +101,16 @@ def maxArchiveBytes : Nat := 268435456
 def withinResourceLimits (entries : List ArchiveEntry) : Bool :=
   entries.length <= maxArchiveEntries && totalUncompressedSize entries <= maxArchiveBytes
 
+/-- Length and total-content limits, lifted to plain numbers. The Rust
+correspondence table mirrors this as `within_archive_resource_limits`;
+this theorem ties it to `withinResourceLimits` on real entry lists. -/
+def withinLimitsOf (len total : Nat) : Bool :=
+  len <= maxArchiveEntries && total <= maxArchiveBytes
+
+theorem within_limits_of_matches_list (entries : List ArchiveEntry) :
+    withinLimitsOf entries.length (totalUncompressedSize entries) = withinResourceLimits entries := by
+  simp [withinLimitsOf, withinResourceLimits]
+
 def archivePathAbsent (path : List String) : List ArchiveEntry → Bool
   | [] => true
   | e :: es => e.path != path && archivePathAbsent path es

@@ -165,6 +165,66 @@ pub(crate) fn security_gate(cell: &SecurityCell) -> bool {
     }
 }
 
+/// Every feature the directory hide, reveal, and export admissibility
+/// branches read. Lean: `DirectoryState` (the two digest fields do not
+/// participate in admissibility and are fixed in the cell).
+#[allow(dead_code)] // consumed by tests/lean_archive_correspondence.rs
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DirectoryCell {
+    /// The shared security gate passed.
+    pub security_ok: bool,
+    /// The directory-specific allowance is present.
+    pub directory_allowed: bool,
+    /// The plaintext directory exists on disk.
+    pub plaintext_present: bool,
+    /// The sibling ciphertext exists.
+    pub ciphertext_present: bool,
+    /// The archive validates.
+    pub archive_valid: bool,
+    /// The entry and size limits hold.
+    pub resource_ok: bool,
+    /// The reveal destination already exists.
+    pub destination_present: bool,
+    /// The reveal destination or an archived path is tracked in git.
+    pub git_tracked: bool,
+    /// The export output path already exists.
+    pub output_present: bool,
+}
+
+/// The directory hide admissibility gate. Lean:
+/// `directoryHideAdmissible`.
+#[allow(dead_code)] // consumed by tests/lean_archive_correspondence.rs
+pub(crate) fn directory_hide_gate(cell: &DirectoryCell) -> bool {
+    cell.security_ok
+        && cell.directory_allowed
+        && cell.plaintext_present
+        && cell.archive_valid
+        && cell.resource_ok
+}
+
+/// The directory reveal admissibility gate. Lean:
+/// `directoryRevealAdmissible`.
+#[allow(dead_code)] // consumed by tests/lean_archive_correspondence.rs
+pub(crate) fn directory_reveal_gate(cell: &DirectoryCell) -> bool {
+    cell.security_ok
+        && cell.ciphertext_present
+        && cell.archive_valid
+        && cell.resource_ok
+        && !cell.destination_present
+        && !cell.git_tracked
+}
+
+/// The directory export admissibility gate. Lean:
+/// `directoryExportAdmissible`.
+#[allow(dead_code)] // consumed by tests/lean_archive_correspondence.rs
+pub(crate) fn directory_export_gate(cell: &DirectoryCell) -> bool {
+    cell.security_ok
+        && cell.ciphertext_present
+        && cell.archive_valid
+        && cell.resource_ok
+        && !cell.output_present
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

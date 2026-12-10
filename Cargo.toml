@@ -18,6 +18,11 @@ exclude = [".tmp/*", ".idea/*"]
 # age encryption (age-encryption.org/v1 spec)
 age = { version = "0.12", features = ["armor"] }
 
+# gzip framing + raw DEFLATE for deterministic directory archives
+# (src/directory_archive.rs). The tar container itself is written in-house
+# so every header byte is fixed; flate2 is the only archive dependency.
+flate2 = "1"
+
 # Ed25519 signing (RFC 8032)
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 # ed25519-dalek 3's SigningKey::generate takes a rand_core 0.10 CryptoRng;
