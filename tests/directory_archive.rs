@@ -245,7 +245,9 @@ fn nested_directory_entries_use_forward_slashes() {
     let mut tar = Vec::new();
     GzDecoder::new(&packed[..]).read_to_end(&mut tar).unwrap();
     let names: Vec<&str> = tar
-        .chunks_exact(512)
+        .as_chunks::<512>()
+        .0
+        .iter()
         .filter(|header| &header[257..263] == b"ustar\0")
         .map(|header| {
             let end = header[..100].iter().position(|&byte| byte == 0).unwrap();
