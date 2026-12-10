@@ -3659,6 +3659,186 @@ fn test_export_archive_warns_for_in_repo_unignored_output_and_is_silent_when_ign
     assert!(fixture.repo.join("dump.tar.gz").exists());
 }
 
+// ---------------------------------------------------------------------------
+// Directory changes: deterministic archive comparison and inner-path reports
+// ---------------------------------------------------------------------------
+
+fn hide_directory_keeping_plaintext(fixture: &TestRepo) {
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory while retaining plaintext");
+}
+
+#[test]
+fn test_changes_directory_unchanged_is_silent() {
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "changes-directory-unchanged",
+        &["notes.md", "sub/config.yml"],
+    );
+    hide_directory_keeping_plaintext(&fixture);
+
+    let output = run_cli(
+        &fixture,
+        &[
+            "changes",
+            "docs/confidential",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "unchanged trees must be silent");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("0 files with changes"));
+}
+
+#[test]
+fn test_changes_directory_reports_inner_added_removed_and_changed_paths() {
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "changes-directory-paths",
+        &["keep.md", "remove.md", "sub/change.md"],
+    );
+    hide_directory_keeping_plaintext(&fixture);
+    fs::remove_file(fixture.repo.join("docs/confidential/remove.md")).unwrap();
+    fs::write(fixture.repo.join("docs/confidential/added.md"), b"new\n").unwrap();
+    fs::write(
+        fixture.repo.join("docs/confidential/sub/change.md"),
+        b"edited\n",
+    )
+    .unwrap();
+
+    let changed = cmd_changes(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("changes");
+    assert_eq!(
+        changed,
+        vec![
+            PathBuf::from("docs/confidential/added.md"),
+            PathBuf::from("docs/confidential/remove.md"),
+            PathBuf::from("docs/confidential/sub/change.md"),
+        ]
+    );
+
+    let output = run_cli(
+        &fixture,
+        &[
+            "changes",
+            "docs/confidential",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("added: docs/confidential/added.md"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("removed: docs/confidential/remove.md"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("changed: docs/confidential/sub/change.md"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("keep.md"),
+        "unchanged paths stay silent: {stdout}"
+    );
+}
+
+#[test]
+fn test_changes_directory_binary_inner_file_does_not_dump_contents() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("changes-directory-binary", &["payload.bin"]);
+    fs::write(
+        fixture.repo.join("docs/confidential/payload.bin"),
+        b"old\0payload",
+    )
+    .unwrap();
+    hide_directory_keeping_plaintext(&fixture);
+    fs::write(
+        fixture.repo.join("docs/confidential/payload.bin"),
+        b"new\0payload-secret-bytes",
+    )
+    .unwrap();
+
+    let output = run_cli(
+        &fixture,
+        &[
+            "changes",
+            "docs/confidential",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("changed: docs/confidential/payload.bin"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("payload-secret-bytes"),
+        "binary content must not be dumped: {stdout}"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1 files with changes"));
+}
+
+#[test]
+fn test_changes_directory_hidden_plaintext_is_skipped_as_absent() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("changes-directory-hidden", &["notes.md"]);
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+    assert!(!fixture.repo.join("docs/confidential").exists());
+
+    let output = run_cli(&fixture, &["changes", "--email", "alice@example.com"]);
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "absent plaintext has no diff data"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("not present on disk because it is hidden: docs/confidential"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("0 files with changes"), "{stderr}");
+}
+
 #[test]
 fn test_cat_refuses_a_tracked_directory() {
     let (fixture, _root, _collab_identity) =
@@ -3684,5 +3864,9 @@ fn test_cat_refuses_a_tracked_directory() {
     assert!(
         format!("{err:#}").contains("file-only"),
         "the refusal must say cat is file-only: {err:#}"
+    );
+    assert!(
+        format!("{err:#}").contains("export-archive"),
+        "the refusal must direct the operator to export-archive: {err:#}"
     );
 }

@@ -242,7 +242,7 @@ _arguments "${_arguments_options[@]}" : \
 '--tips[Print optional next-step guidance for successful setup and trust commands]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-'*::files -- File(s) to check (default\: all tracked files):_default' \
+'*::files -- File(s) or directories to check (default\: all tracked paths):_default' \
 && ret=0
 ;;
 (repo-id)

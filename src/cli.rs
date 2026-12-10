@@ -792,16 +792,19 @@ EXAMPLES
     #[command(after_long_help = "\
 Reports where the on-disk plaintext differs from the last hidden version:
 each tracked file's .secret ciphertext is decrypted and compared with the
-plaintext beside it. Differences are data, not errors. Files with no
-ciphertext, or no plaintext on disk, are skipped with a note and are not
-counted as changed.
+plaintext beside it. A tracked directory is packed with the same deterministic
+archive writer used by hide, and its inner added, removed, and changed paths
+are reported. Differences are data, not errors. Paths with no ciphertext, or
+no plaintext on disk, are skipped with a note and are not counted as changed.
+Directory packing enforces the 100,000-entry and 256 MiB content limits.
 
 EXAMPLES
-  $ git-veil changes                # check every tracked file
+  $ git-veil changes                # check every tracked path
   $ git-veil changes .env           # check one file
+  $ git-veil changes docs/confidential
 ")]
     Changes {
-        /// File(s) to check (default: all tracked files)
+        /// File(s) or directories to check (default: all tracked paths)
         files: Vec<String>,
         /// Your email address
         #[arg(long)]
