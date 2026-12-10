@@ -790,7 +790,8 @@ arguments it checks every tracked path; name paths to check a subset.
 Paths with no ciphertext, or no plaintext on disk, are skipped with a
 note and are not counted as changed. A directory is packed with the same
 deterministic archive writer used by `hide`; added, removed, and changed inner
-paths are reported.
+paths are reported. Reported repo-relative paths use `/` separators on every
+platform.
 
 ```sh
 $ git-veil changes

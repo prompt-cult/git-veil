@@ -16,12 +16,13 @@ use anyhow::{Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::commands::add_file::{is_gitignored, normalize_separators};
+use crate::commands::add_file::is_gitignored;
 use crate::commands::hide::{encrypted_path_for, ensure_ciphertext_beside_plaintext};
 use crate::directory_archive::parse_directory_archive;
 use crate::exit_codes::{coded, ExitCode};
 use crate::fs_atomic::write_new_atomic_mode;
 use crate::key_discovery::discover_x25519_private_key;
+use crate::tracked_files::normalize_separators;
 use crate::tracked_files::{
     resolve_repo_relative_input, validate_tracked_path, PathResolveMode, TrackedKind,
 };
