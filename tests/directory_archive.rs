@@ -129,11 +129,16 @@ fn write_tree(root: &Path, files: &[(&str, &[u8])], executable: &[&str]) {
     }
 }
 
-/// Sorts relative paths bytewise the same way the archive orders entries.
+/// Sorts relative paths bytewise, using archive separators on every platform.
 fn sorted_paths(paths: &[PathBuf]) -> Vec<String> {
     let mut strings: Vec<String> = paths
         .iter()
-        .map(|path| path.to_string_lossy().into_owned())
+        .map(|path| {
+            path.components()
+                .map(|component| component.as_os_str().to_str().unwrap())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
         .collect();
     strings.sort();
     strings
@@ -291,12 +296,20 @@ fn modes_are_normalized_and_empty_directories_are_preserved() {
     fs::create_dir(tree.join("e")).unwrap();
     fs::write(tree.join("plain.txt"), b"plain").unwrap();
     fs::write(tree.join("e/run.sh"), b"#!/bin/sh\n").unwrap();
-    let status = std::process::Command::new("chmod")
-        .arg("+x")
-        .arg(tree.join("e/run.sh"))
-        .status()
-        .unwrap();
-    assert!(status.success());
+    #[cfg(unix)]
+    {
+        let status = std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(tree.join("e/run.sh"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[cfg(unix)]
+    let run_sh_mode = (true, 0o755);
+    #[cfg(not(unix))]
+    let run_sh_mode = (false, 0o644);
 
     let archive = parse_directory_archive(&pack_directory(&tree).unwrap()).unwrap();
     let summary: Vec<(String, EntryKind, bool, u32)> = archive
@@ -316,7 +329,12 @@ fn modes_are_normalized_and_empty_directories_are_preserved() {
         vec![
             ("d".to_owned(), EntryKind::Directory, false, 0o755),
             ("e".to_owned(), EntryKind::Directory, false, 0o755),
-            ("e/run.sh".to_owned(), EntryKind::File, true, 0o755),
+            (
+                "e/run.sh".to_owned(),
+                EntryKind::File,
+                run_sh_mode.0,
+                run_sh_mode.1
+            ),
             ("plain.txt".to_owned(), EntryKind::File, false, 0o644),
         ]
     );
