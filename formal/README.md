@@ -46,9 +46,10 @@ and the pinned toolchain and runs as part of `cargo test --locked`.
 
 ## Directory archive model: `GitVeil/DirectoryArchive.lean`
 
-The issue #182 model specifies mixed-shape tracked entries, deterministic ZIP
-packing, archive containment, resource limits, and directory hide/reveal/export
-transitions. `lake build` kernel-checks the following properties:
+The directory archive model specifies mixed-shape tracked entries, deterministic
+tar.gz packing, archive containment, resource limits, and directory
+hide/reveal/export transitions. `lake build` kernel-checks the following
+properties:
 
 - A missing entry kind defaults to file; duplicate and overlapping manifest
   paths are rejected.
@@ -68,8 +69,8 @@ transitions. `lake build` kernel-checks the following properties:
 - Export writes the exact archive digest and never invokes unpacking.
 
 The same correspondence boundary applies: these theorems are about the Lean
-model. They do not prove the Rust ZIP parser, Git behavior, filesystem race
-freedom, or operating-system rename and shred semantics. A later Rust/Lean
+model. They do not prove the Rust tar/gzip parsers, Git behavior, filesystem
+race freedom, or operating-system rename and shred semantics. A later Rust/Lean
 correspondence test must compare the pure Rust archive-name validators and gate
 cells with these definitions before implementation is claimed to match them.
 

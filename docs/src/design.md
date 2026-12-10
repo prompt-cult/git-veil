@@ -279,7 +279,7 @@ key-store permission checking is a separate, global gate.
 | `hide` | Yes | Checks and uses | verifies the ring, then applies the first-encrypt allowance to the named set |
 | `rotate` | Yes | No | re-encrypts established ciphertexts only |
 | `reveal` | Yes | No | decryption needs the verified ring, not encryption consent |
-| `export-zip` | Yes | No | writes the decrypted directory ZIP to an operator-selected path |
+| `export-archive` | Yes | No | writes the decrypted directory archive to an operator-selected path |
 | `cat` | Yes | No | decryption needs the verified ring; file paths only |
 | `changes` | Yes | No | decryption of the prior ciphertext needs the verified ring |
 | `repo-id` | No | No | derives and prints the repository identity |
@@ -948,16 +948,18 @@ can change after tracking. Any symlink or non-regular file inside the tree is
 refused with exit 71. `allow` uses the same root containment rule and records
 consent for the directory path, not for each inner file.
 
-### Deterministic directory ZIP
+### Deterministic directory archive
 
-A directory plaintext is packed as a ZIP archive with stored entries only
-(`CompressionMethod::Stored`). The archive is encrypted by the existing
-per-file age path; ZIP encryption and compression are not used. The writer
+A directory plaintext is packed as a deterministic tar stream and compressed
+once with gzip. The compressed bytes are encrypted by the existing per-file age
+path; the archive carries no encryption of its own. The tar writer
 (`pack_directory`, src/directory_archive.rs) emits entries in bytewise path
-order, uses `/` separators, includes explicit directory entries, and fixes the
-ZIP timestamp at 1980-01-01 00:00:00. Directory modes are normalized to 0755.
-File modes are normalized to 0755 when any executable bit is set and to 0644
-otherwise. The tracked root itself is not prepended to entry names.
+order, uses `/` separators, includes explicit directory entries, fixes mtime,
+uid, and gid at zero, leaves uname and gname empty, and normalizes modes.
+Directory modes become 0755; file modes become 0755 when any executable bit is
+set and 0644 otherwise. The tracked root itself is not prepended to entry
+names. The gzip stream fixes its mtime at zero, sets the OS byte to unknown,
+and carries no filename or comment.
 
 The reader (`parse_directory_archive`, src/directory_archive.rs) validates the
 complete archive before extraction or export. Packing and reading enforce two
@@ -969,32 +971,32 @@ resource limits before processing entries: at most 100,000 entries and at most
   names;
 - empty, `.` or `..` path components;
 - duplicate names and file/directory prefix collisions;
-- symlink and other non-regular entries;
-- encrypted entries and compression methods other than stored;
-- directory entries without a trailing `/`, and file entries with one.
+- symlinks, hard links, and other non-regular entries;
+- malformed gzip, truncated or malformed tar, unknown tar extension headers,
+  and declared sizes that do not match the bytes read.
 
 Violations exit 71 when they are path-safety violations and 74 when the bytes
-are not a valid git-veil directory archive. The ZIP parser's containment helper
-is defence in depth, not the primary validator: git-veil applies the stricter
-rules above to every entry name.
+are not a valid git-veil directory archive. The archive parser's containment
+helper is defence in depth, not the primary validator: git-veil applies the
+stricter rules above to every entry name.
 
 $$
 \begin{array}{l}
 \textbf{function } \textsc{PackDirectory}(\mathit{root}) \\
 \quad \mathit{entries} \leftarrow \textsc{WalkNoSymlinks}(\mathit{root}) \quad . \ \text{regular files and directories only; exit 71 otherwise} \\
 \quad \mathit{entries} \leftarrow \text{sort by bytewise repo-relative path} \\
-\quad \mathit{zip} \leftarrow \text{empty stored ZIP with fixed timestamp} \\
+\quad \mathit{tar} \leftarrow \text{empty deterministic tar stream} \\
 \quad \textbf{for all } e \in \mathit{entries} \textbf{ do} \\
-\quad\quad h \leftarrow \text{normalized header for } e \quad . \ \text{dir 0755; file 0644 or 0755 by executable bit} \\
-\quad\quad \text{append } h \text{ and } e.\mathit{bytes} \textbf{ to } \mathit{zip} \\
-\quad \textbf{return } \mathit{zip} \\
+\quad\quad h \leftarrow \text{normalized tar header for } e \quad . \ \text{mtime, uid, gid = 0; dir 0755; file 0644 or 0755 by executable bit} \\
+\quad\quad \text{append } h \text{ and } e.\mathit{bytes} \textbf{ to } \mathit{tar} \\
+\quad \textbf{return } \textsc{FixedGzip}(\mathit{tar}) \quad . \ \text{mtime 0, OS unknown, no filename or comment} \\
 \textbf{end function} \\[2mm]
-\textbf{function } \textsc{ValidateDirectoryZip}(\mathit{bytes}) \\
-\quad \mathit{archive} \leftarrow \text{parse ZIP central directory} \quad . \ \text{malformed input exits 74} \\
+\textbf{function } \textsc{ValidateDirectoryArchive}(\mathit{bytes}) \\
+\quad \mathit{tar} \leftarrow \textsc{BoundedGunzip}(\mathit{bytes}) \quad . \ \text{malformed input exits 74; over-limit input exits 70} \\
+\quad \mathit{archive} \leftarrow \text{parse the strict tar stream} \quad . \ \text{malformed input exits 74} \\
 \quad \textbf{for all } e \in \mathit{archive} \textbf{ do} \\
 \quad\quad \textbf{guard } \textsc{SafeArchiveName}(e.\mathit{name}) \land e.\mathit{kind} \in \{file, directory\} \\
 \quad\quad\quad \textbf{else refuse} \quad . \ \text{exit 71 for unsafe names or links; 74 for invalid archive structure} \\
-\quad\quad \textbf{guard } e.\mathit{method} = \mathit{stored} \land \neg e.\mathit{encrypted} \quad . \ \text{exit 74 otherwise} \\
 \quad \textbf{guard names are unique and prefix-free} \quad . \ \text{exit 74 otherwise} \\
 \quad \textbf{return } \mathit{archive} \\
 \textbf{end function}
@@ -1002,10 +1004,10 @@ $$
 $$
 
 <p align="center">
-<strong>Algorithm 11 - Directory ZIP packing and validation</strong>
+<strong>Algorithm 11 - Directory archive packing and validation</strong>
 </p>
 
-### Directory hide, reveal, and ZIP export
+### Directory hide, reveal, and archive export
 
 Directory hide reuses the file-hide trust, permission, tracked-membership,
 ciphertext-ignore refusal, and plaintext-ignore warning gates. Whenever the
@@ -1016,7 +1018,7 @@ entry from file to directory and reuse the established-ciphertext exemption to
 exfiltrate a tree. A fresh clone deliberately allows the directory once before
 its first scoped hide. `rotate` remains allowance-free because it reads only
 ciphertext. Phase 1 walks and validates the tree, enforces the entry and size
-limits, packs the ZIP, and encrypts it in memory. Any packing or encryption
+limits, packs the archive, and encrypts it in memory. Any packing or encryption
 failure leaves the tree and every ciphertext unchanged. Phase 2 writes the one
 ciphertext atomically. Phase 3 applies the existing best-effort shredding
 discipline to the exact file set that was packed, then removes empty
@@ -1024,7 +1026,7 @@ directories. Files that appear after packing are never deleted; an unexplained
 remainder makes the command fail rather than silently claiming the tree is
 gone. `--keep-plaintext` skips phase 3.
 
-Directory reveal verifies the ring, decrypts and validates the complete ZIP,
+Directory reveal verifies the ring, decrypts and validates the complete archive,
 and refuses if the destination already exists (exit 71). It also refuses when
 the destination root or any archived file path is tracked in git (exit 43).
 Extraction goes to a fresh sibling staging directory. Only after every entry
@@ -1034,15 +1036,15 @@ staging directory and leaves the destination untouched. The rename is the
 publication point; as with per-file atomic replacement, this is not a promise
 of crash atomicity across arbitrary filesystem failures.
 
-`export-zip <tracked-directory> <output-path>` is the directory counterpart to
+`export-archive <tracked-directory> <output-path>` is the directory counterpart to
 `cat`: it verifies the ring, decrypts the ciphertext, validates the complete
-archive, and writes the exact decrypted ZIP bytes to the operator-selected
+archive, and writes the exact decrypted archive bytes to the operator-selected
 path without unpacking or repacking. The output path may be outside the
 repository. Its parent must already exist, the final path must not exist, and
 a final-component symlink is refused. On Unix the new file is mode 0600. If the
 output is inside the repository and not gitignored, the command warns with
 error code 41 but does not rewrite ignore rules. `cat` remains file-only and
-refuses a tracked directory rather than printing ZIP bytes or listing names.
+refuses a tracked directory rather than printing archive bytes or listing names.
 
 `changes` on a directory packs the current tree with the same deterministic
 writer, compares it with the decrypted archive, and reports differing inner
@@ -1056,8 +1058,8 @@ $$
 \textbf{upon } \textsc{HideDirectory}(\mathit{p}) \\
 \quad \textsc{VerifyKeyring}; \text{ resolve } p; \text{ guard typed entry } (p, directory) \textbf{ else exit 71} \\
 \quad \text{run Algorithm 9's ignore gates and require directory-specific allowance for } p \\
-\quad \mathit{zip} \leftarrow \textsc{PackDirectory}(p) \\
-\quad \mathit{ciphertext} \leftarrow \textsc{Encrypt}(\mathit{zip}, \mathit{ring}) \\
+\quad \mathit{archive} \leftarrow \textsc{PackDirectory}(p) \\
+\quad \mathit{ciphertext} \leftarrow \textsc{Encrypt}(\mathit{archive}, \mathit{ring}) \\
 \quad \textsc{WriteAtomic}(p.\mathit{secret}, \mathit{ciphertext}) \\
 \quad \textbf{if keep-plaintext then return} \\
 \quad \textsc{ShredPackedFiles}(p); \textsc{RemoveEmptyDirectories}(p) \\
@@ -1066,27 +1068,27 @@ $$
 \quad \textsc{VerifyKeyring}; \text{ resolve } p; \text{ guard typed entry } (p, directory) \textbf{ else exit 71} \\
 \quad \textbf{guard destination is absent} \quad . \ \text{exit 71; never replace an existing tree} \\
 \quad \mathit{ciphertext} \leftarrow \text{read } p.\mathit{secret} \\
-\quad \mathit{zip} \leftarrow \textsc{Decrypt}(\mathit{ciphertext}) \\
-\quad \mathit{archive} \leftarrow \textsc{ValidateDirectoryZip}(\mathit{zip}) \\
+\quad \mathit{archive} \leftarrow \textsc{Decrypt}(\mathit{ciphertext}) \\
+\quad \mathit{archive} \leftarrow \textsc{ValidateDirectoryArchive}(\mathit{archive}) \\
 \quad \textbf{guard root and every archived file path are not tracked in git} \quad . \ \text{exit 43} \\
 \quad \mathit{staging} \leftarrow \text{fresh sibling directory of } p \\
 \quad \textbf{for all } e \in \mathit{archive} \textbf{ do write } e \text{ under } \mathit{staging} \\
 \quad \textsc{Rename}(\mathit{staging}, p) \quad . \ \text{single publication point} \\
 \textbf{end upon} \\[2mm]
-\textbf{upon } \textsc{ExportZip}(\mathit{p}, \mathit{out}) \\
+\textbf{upon } \textsc{ExportArchive}(\mathit{p}, \mathit{out}) \\
 \quad \textsc{VerifyKeyring}; \text{ resolve } p; \text{ guard typed entry } (p, directory) \textbf{ else exit 71} \\
 \quad \textbf{guard parent}(out) \text{ exists and } out \text{ is absent and not a symlink} \quad . \ \text{exit 71} \\
 \quad \mathit{ciphertext} \leftarrow \text{read } p.\mathit{secret} \\
-\quad \mathit{zip} \leftarrow \textsc{Decrypt}(\mathit{ciphertext}) \\
-\quad \textsc{ValidateDirectoryZip}(\mathit{zip}) \\
-\quad \textsc{WriteNewAtomicMode}(out, \mathit{zip}, 0600) \quad . \ \text{exact bytes; no unpack; no overwrite} \\
+\quad \mathit{archive} \leftarrow \textsc{Decrypt}(\mathit{ciphertext}) \\
+\quad \textsc{ValidateDirectoryArchive}(\mathit{archive}) \\
+\quad \textsc{WriteNewAtomicMode}(out, \mathit{archive}, 0600) \quad . \ \text{exact bytes; no unpack; no overwrite} \\
 \quad \textbf{if } out \text{ is inside the repository and not gitignored then warn with code 41} \\
 \textbf{end upon}
 \end{array}
 $$
 
 <p align="center">
-<strong>Algorithm 12 - Directory hide, reveal, and ZIP export</strong>
+<strong>Algorithm 12 - Directory hide, reveal, and archive export</strong>
 </p>
 
 ### Directory security invariants
@@ -1110,12 +1112,12 @@ the following properties of the abstract transition system:
    path.
 8. Successful hide leaves the ciphertext present before plaintext shredding
    begins, preserving the "at worst both copies, never neither" invariant.
-9. ZIP export writes the exact decrypted bytes to a new path and never invokes
+9. Archive export writes the exact decrypted bytes to a new path and never invokes
    the unpacker or overwrites an existing destination.
 
 The Rust/Lean correspondence test compares the pure archive-name validator and
 directory gate cells with the Lean definitions. As with the existing gate
-model, this does not prove ZIP parser correctness, filesystem race freedom,
+model, this does not prove archive parser correctness, filesystem race freedom,
 Git ignore behavior, or the operating system's rename and shred semantics.
 
 ## Path safety
@@ -1231,5 +1233,5 @@ codes are never renumbered, only appended.
 | 71   | UnsafePath                   | Path-safety refusal (symlink, outside repository, unsafe tracked path) |
 | 72   | UnintendedEncryption         | `hide` refuses to first-encrypt a tracked path never allowed on this machine (see "Allowance") |
 | 73   | DuplicatePrincipalLabel      | `add-key` refuses a keyring label that already exists; a key is never replaced (a lost key needs full removal, then a fresh `add-key`) |
-| 74   | InvalidDirectoryArchive     | Decrypted bytes are not a valid git-veil directory ZIP, or use an unsupported archive structure |
+| 74   | InvalidDirectoryArchive     | Decrypted bytes are not a valid git-veil directory archive, or use an unsupported archive structure |
 | 75   | InvalidManifest             | The typed tracked manifest is invalid: a duplicate, overlapping, kind-conflicting, or malformed typed entry |

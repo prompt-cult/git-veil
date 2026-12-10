@@ -3,10 +3,11 @@ import GitVeil.SecurityModel
 /-!
 # Directory archive security model
 
-This model specifies the issue #182 directory-secret contracts. It is an
-abstract transition model, not a proof of the Rust ZIP parser, Git, filesystem
-races, or operating-system rename and shred behavior. Paths are component
-lists, so absolute paths and separators are outside the accepted representation.
+This model specifies git-veil's directory-secret contracts. It is an
+abstract transition model, not a proof of the Rust tar/gzip parser, Git,
+filesystem races, or operating-system rename and shred behavior. Paths are
+component lists, so absolute paths and separators are outside the accepted
+representation. The concrete archive format is deterministic tar.gz.
 -/
 
 namespace GitVeil.SecurityModel

@@ -585,12 +585,12 @@ leaves a `<name>.secret` beside where the plaintext was (`notes` becomes
 files, so a fresh clone carrying only ciphertext stays decryptable by every
 keyring member via [reveal](#reveal).
 
-A directory is packed as one deterministic stored ZIP with sorted entries,
-fixed timestamps, and normalized modes. Packing refuses symlinks and
-non-regular files, more than 100,000 entries, or more than 256 MiB of
-uncompressed content. Unchanged trees produce byte-identical decrypted ZIP
-payloads; age ciphertext bytes still change because encryption uses fresh
-randomness.
+A directory is packed as one deterministic tar.gz archive with sorted entries,
+zero timestamps, empty owner names, normalized modes, and a fixed gzip header.
+Packing refuses symlinks, hard links, and non-regular files, more than 100,000
+entries, or more than 256 MiB of uncompressed content. Unchanged trees produce
+byte-identical decrypted archive payloads; age ciphertext bytes still change
+because encryption uses fresh randomness.
 
 - **Two-phase and all-or-nothing.** Phase 1 reads and validates every
   named plaintext and encrypts every named file to the full public key
@@ -648,7 +648,7 @@ re-encrypted to every key in the keyring, in memory. The ciphertext is
 the input: plaintexts are never read, written, deleted or compared, and
 no plaintext is left on disk. There is no reveal step in the ceremony,
 and a stale on-disk plaintext cannot enter the data path. Directory
-ciphertexts rotate as opaque bytes; their ZIPs are not unpacked.
+ciphertexts rotate as opaque bytes; their archives are not unpacked.
 
 - **The stamp gate.** [add-key](#add-key) and [remove-key](#remove-key)
   stamp a ring-change pass as due on this machine when they re-sign the
@@ -707,7 +707,7 @@ is verified against the pin before any decryption.
 - **Two-phase and all-or-nothing.** Every named file must have its
   `.secret` present and decrypt successfully; if any fails, `reveal`
   refuses without changing anything on disk.
-- **Directory reveal is staged.** The complete ZIP is validated before
+- **Directory reveal is staged.** The complete archive is validated before
   extraction into a fresh sibling staging directory, then published with one
   rename. The destination must not already exist (exit 71). The destination
   root and every archived file path must be absent from the git index
@@ -743,7 +743,7 @@ Decrypts a single tracked file to stdout without touching disk state:
 neither the plaintext nor its `.secret` ciphertext is modified. The
 keyring signature is verified against the pin first, and the file must be
 tracked with its ciphertext present beside it. The read-only peek for
-scripts and build boxes. `cat` is file-only: use [export-zip](#export-zip)
+scripts and build boxes. `cat` is file-only: use [export-archive](#export-archive)
 for a tracked directory.
 
 ```sh
@@ -753,22 +753,22 @@ API_KEY=hunter2
 
 Exit codes: as [reveal](#reveal), for the one file.
 
-### `export-zip`
+### `export-archive`
 
 ```sh
-git-veil export-zip <tracked-directory> <output-path>
+git-veil export-archive <tracked-directory> <output-path>
             [--email <address>] [--git-remote <name>] [--git-veil-home <dir>]
 ```
 
 Verifies the keyring, decrypts a tracked directory ciphertext, validates the
-complete archive, and writes the exact decrypted ZIP bytes to a new path
+complete archive, and writes the exact decrypted archive bytes to a new path
 without unpacking or repacking. The output may be outside the repository. Its
 parent must exist, and the destination must not already exist or be a symlink.
 On Unix the new file is mode 0600. An in-repo output that is not gitignored
 produces a code-41 warning; ignore rules are not rewritten.
 
 ```sh
-$ git-veil export-zip docs/confidential "$HOME/inspection/confidential.zip"
+$ git-veil export-archive docs/confidential "$HOME/inspection/confidential.tar.gz"
 ```
 
 Exit codes: 21, 22, 60, 63, 70 (resource limit), 71 (unsafe path or existing
@@ -787,7 +787,7 @@ the plaintext beside it. Differences are data, not errors. With no
 arguments it checks every tracked path; name paths to check a subset.
 Paths with no ciphertext, or no plaintext on disk, are skipped with a
 note and are not counted as changed. A directory is packed with the same
-deterministic ZIP writer used by `hide`; added, removed, and changed inner
+deterministic archive writer used by `hide`; added, removed, and changed inner
 paths are reported.
 
 ```sh
