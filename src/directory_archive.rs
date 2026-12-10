@@ -152,6 +152,89 @@ pub fn walk_tracked_directory(root: &Path) -> Result<Vec<TreeEntry>> {
     Ok(entries)
 }
 
+/// Walks a tracked directory without following symlinks and refuses
+/// symlinks, hard links, and non-regular files anywhere in the tree.
+///
+/// This is the add-time / allow-time validation counterpart of
+/// [`walk_tracked_directory`]: it enforces the same path-safety rules but
+/// reads no file content and enforces no archive resource limits, which
+/// are hide/pack-time concerns.
+pub fn validate_tracked_directory(root: &Path) -> Result<()> {
+    let metadata = fs::symlink_metadata(root)
+        .with_context(|| format!("Failed to stat tracked directory: {}", root.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Err(coded(
+            ExitCode::UnsafePath,
+            format!(
+                "tracked directory is a symlink. Refusing to read: {}",
+                root.display()
+            ),
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(coded(
+            ExitCode::UnsafePath,
+            format!("tracked path is not a directory: {}", root.display()),
+        ));
+    }
+    validate_children(root, Path::new(""))
+}
+
+fn validate_children(root: &Path, relative: &Path) -> Result<()> {
+    let dir = fs::read_dir(root.join(relative)).with_context(|| {
+        format!(
+            "Failed to read directory: {}",
+            root.join(relative).display()
+        )
+    })?;
+    for child in dir {
+        let child = child?;
+        let child_relative = relative.join(child.file_name());
+        let metadata = fs::symlink_metadata(root.join(&child_relative)).with_context(|| {
+            format!(
+                "Failed to stat tree entry: {}",
+                root.join(&child_relative).display()
+            )
+        })?;
+        let file_type = metadata.file_type();
+        if file_type.is_symlink() {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "directory contains a symlink. Refusing to pack: {}",
+                    child_relative.display()
+                ),
+            ));
+        }
+        if file_type.is_dir() {
+            validate_children(root, &child_relative)?;
+        } else if file_type.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if metadata.nlink() > 1 {
+                    return Err(coded(
+                        ExitCode::UnsafePath,
+                        format!(
+                            "directory contains a hard-linked file. Refusing to pack: {}",
+                            child_relative.display()
+                        ),
+                    ));
+                }
+            }
+        } else {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "directory contains a non-regular file. Refusing to pack: {}",
+                    child_relative.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn walk_children(
     root: &Path,
     relative: &Path,

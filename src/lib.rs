@@ -67,8 +67,8 @@ pub use commands::verify_keys::{cmd_verify_keys, verify_keyring_against_trust};
 pub use commands::whoami::cmd_whoami;
 pub use directory_archive::{
     extract_staged, pack_directory, parse_directory_archive, stage_archive,
-    verify_no_unpacked_remainder, walk_tracked_directory, Archive, ArchiveEntry, EntryKind,
-    MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
+    validate_tracked_directory, verify_no_unpacked_remainder, walk_tracked_directory, Archive,
+    ArchiveEntry, EntryKind, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
 };
 pub use exit_codes::{coded, exit_code_of, CodedError, ExitCode};
 pub use fingerprint::{fingerprint_for_public_key, is_16_hex_pin_shape, owner_key_fingerprint};

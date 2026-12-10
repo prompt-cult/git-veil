@@ -339,6 +339,117 @@ pub fn ensure_regular_file(repo_root: &Path, file: &Path) -> Result<()> {
     ensure_regular_repo_path(repo_root, file, true)
 }
 
+/// Walks a repo-relative directory path component by component from the
+/// canonical repository root and refuses any symlink in the path.
+///
+/// The final component must exist and be a real directory (never a
+/// symlink); every existing ancestor must be a directory, never a
+/// symlink. This is the directory counterpart of
+/// [`ensure_regular_repo_path`], used by `add-file` and `allow` to give
+/// the same hard containment guarantee for tracked directories without
+/// following symlinks.
+pub(crate) fn ensure_directory_repo_path(repo_root: &Path, relative: &Path) -> Result<()> {
+    validate_tracked_path(relative)
+        .with_context(|| format!("Invalid tracked path: {}", relative.display()))?;
+
+    let canonical_root =
+        fs::canonicalize(repo_root).context("Failed to canonicalise repository root")?;
+    let mut current = canonical_root;
+    let component_count = relative.components().count();
+    for (index, component) in relative.components().enumerate() {
+        let Component::Normal(name) = component else {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "Tracked path contains forbidden {:?} component: {}",
+                    component,
+                    relative.display()
+                ),
+            ));
+        };
+        current.push(name);
+        let is_last = index + 1 == component_count;
+        let metadata = fs::symlink_metadata(&current)
+            .with_context(|| format!("Failed to stat tracked path: {}", relative.display()))?;
+
+        if metadata.file_type().is_symlink() {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "tracked path is a symlink. Refusing to read. Remove the link and re-add the real directory: {}",
+                    relative.display()
+                ),
+            ));
+        }
+        if is_last {
+            if !metadata.is_dir() {
+                return Err(coded(
+                    ExitCode::UnsafePath,
+                    format!("tracked path is not a directory: {}", relative.display()),
+                ));
+            }
+        } else if !metadata.is_dir() {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "tracked path traverses a non-directory ancestor: {}",
+                    relative.display()
+                ),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Refuses when the literal user-supplied path names a symlink as its
+/// final component or as any existing ancestor.
+///
+/// Path resolution canonicalises symlinks away, so by the time a path is
+/// resolved the fact that the input was a symlink is lost: `docs/link`
+/// resolving to `docs/real` would silently track the target. This check
+/// runs on the literal input before the resolved path is accepted, so a
+/// symlink root (or a symlink ancestor) is refused outright. The
+/// repository root itself is reached canonically, so symlinks above it
+/// are irrelevant.
+pub(crate) fn refuse_literal_symlink_components(repo_root: &Path, user_path: &str) -> Result<()> {
+    let canonical_root =
+        fs::canonicalize(repo_root).context("Failed to canonicalise repository root")?;
+    let path = PathBuf::from(user_path);
+    let relative: PathBuf = if path.is_absolute() {
+        match path.strip_prefix(&canonical_root) {
+            Ok(relative) => relative.to_path_buf(),
+            // An absolute path outside the repo was already refused by
+            // resolution; nothing further to check here.
+            Err(_) => return Ok(()),
+        }
+    } else {
+        path
+    };
+    validate_tracked_path(&relative)?;
+
+    let mut current = canonical_root;
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Ok(());
+        };
+        current.push(name);
+        if let Ok(metadata) = fs::symlink_metadata(&current) {
+            if metadata.file_type().is_symlink() {
+                return Err(coded(
+                    ExitCode::UnsafePath,
+                    format!(
+                        "tracked path is a symlink. Refusing to read. Remove the link and re-add the real directory: {}",
+                        relative.display()
+                    ),
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Defence in depth: lexically joins `path` under a repository root and
 /// resolves `.`/`..` components. The result must still be inside that
 /// root. The component check in `validate_tracked_path` already rejects

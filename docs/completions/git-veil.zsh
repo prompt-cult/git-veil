@@ -460,8 +460,8 @@ _git-veil_commands() {
 'fingerprint:Print the git-veil fingerprint of a labelled public key' \
 'add-key:Add a collaborator'\''s X25519 public key to the keyring and re-sign it' \
 'remove-key:Remove a collaborator from the keyring and re-sign it' \
-'add-file:Track files for encryption' \
-'allow:Allow files for encryption on this machine' \
+'add-file:Track files and directories for encryption' \
+'allow:Allow files and directories for encryption on this machine' \
 'remove-file:Untrack files (deletes the sibling .secret unless --keep-ciphertext)' \
 'list:List all tracked files' \
 'hide:Encrypt named tracked files to the keyring' \
@@ -554,8 +554,8 @@ _git-veil__subcmd__help_commands() {
 'fingerprint:Print the git-veil fingerprint of a labelled public key' \
 'add-key:Add a collaborator'\''s X25519 public key to the keyring and re-sign it' \
 'remove-key:Remove a collaborator from the keyring and re-sign it' \
-'add-file:Track files for encryption' \
-'allow:Allow files for encryption on this machine' \
+'add-file:Track files and directories for encryption' \
+'allow:Allow files and directories for encryption on this machine' \
 'remove-file:Untrack files (deletes the sibling .secret unless --keep-ciphertext)' \
 'list:List all tracked files' \
 'hide:Encrypt named tracked files to the keyring' \

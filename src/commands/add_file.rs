@@ -1,13 +1,16 @@
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 use crate::allowance::AllowanceStore;
 use crate::commands::allow::resolve_allowance_anchor;
+use crate::exit_codes::{coded, ExitCode};
 use crate::fs_atomic::write_atomic;
 use crate::tracked_files::{
-    get_git_config_email, resolve_repo_relative_input, PathResolveMode, TrackedFiles,
+    ensure_directory_repo_path, get_git_config_email, refuse_literal_symlink_components,
+    resolve_repo_relative_input, PathResolveMode, TrackedFiles, TrackedKind,
 };
 
 /// Adds files to the tracked files list.
@@ -79,6 +82,44 @@ pub fn cmd_add_file_with_force(
     Ok(())
 }
 
+/// Classifies a resolved repo-relative path as a file or a directory and
+/// runs the kind-appropriate safety validation shared by `add-file` and
+/// `allow`.
+///
+/// A file needs nothing beyond the resolution that already happened. A
+/// directory must additionally pass three checks: the literal user input
+/// must not name a symlink root or ancestor (resolution canonicalises
+/// symlinks away, so the literal input preserves the fact that the named
+/// path was a symlink), the resolved path must be a symlink-free
+/// directory with real directory ancestors, and the complete tree must
+/// contain only regular files and directories (no symlinks, hard links,
+/// or special files).
+pub(crate) fn classify_resolved_path_kind(
+    repo_root: &Path,
+    user_path: &str,
+    resolved: &Path,
+) -> Result<TrackedKind> {
+    let metadata = fs::symlink_metadata(repo_root.join(resolved))
+        .with_context(|| format!("Failed to stat tracked path: {}", resolved.display()))?;
+    if metadata.file_type().is_symlink() {
+        return Err(coded(
+            ExitCode::UnsafePath,
+            format!(
+                "tracked path is a symlink. Refusing to read. Remove the link and re-add the real file: {}",
+                resolved.display()
+            ),
+        ));
+    }
+    if metadata.is_dir() {
+        refuse_literal_symlink_components(repo_root, user_path)?;
+        ensure_directory_repo_path(repo_root, resolved)?;
+        crate::directory_archive::validate_tracked_directory(&repo_root.join(resolved))?;
+        Ok(TrackedKind::Directory)
+    } else {
+        Ok(TrackedKind::File)
+    }
+}
+
 /// Validates and applies add-file in dependency order.
 ///
 /// Every path resolves and is safely ignored in two phases. The manifest
@@ -99,7 +140,7 @@ fn add_files(
         "add-file records the allowance with the manifest nomination, which needs your git config user.email",
     )?;
 
-    let mut resolved = Vec::with_capacity(files.len());
+    let mut resolved: Vec<(std::path::PathBuf, TrackedKind)> = Vec::with_capacity(files.len());
     for file in &files {
         let relative = resolve_repo_relative_input(
             repo_root,
@@ -107,13 +148,14 @@ fn add_files(
             PathResolveMode::CanonicaliseRequireExists,
             "track",
         )?;
-        if resolved.contains(&relative) {
+        if resolved.iter().any(|(path, _)| path == &relative) {
             continue;
         }
-        resolved.push(relative);
+        let kind = classify_resolved_path_kind(repo_root, file, &relative)?;
+        resolved.push((relative, kind));
     }
 
-    for value in &resolved {
+    for (value, kind) in &resolved {
         let relative_str = value.to_string_lossy().to_string();
         let normalized = normalize_separators(&relative_str);
         ensure_gitignored(repo_root, &normalized)?;
@@ -123,12 +165,15 @@ fn add_files(
                 "warning: a ciphertext path is git-ignored with error code 40 so it will never reach the repository. Fix .gitignore before hiding"
             );
         }
-        tracked.add_file(value.clone())?;
+        match kind {
+            TrackedKind::File => tracked.add_file(value.clone())?,
+            TrackedKind::Directory => tracked.add_directory(value.clone())?,
+        }
     }
 
     tracked.save(tracked_path)?;
 
-    for value in &resolved {
+    for (value, _) in &resolved {
         AllowanceStore::record(key_store, &repo_id, &pin, &principal, value)?;
     }
 

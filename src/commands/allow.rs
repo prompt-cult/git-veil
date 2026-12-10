@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::path::Path;
 
 use crate::allowance::AllowanceStore;
-use crate::commands::add_file::is_gitignored;
+use crate::commands::add_file::{classify_resolved_path_kind, is_gitignored};
 use crate::exit_codes::{coded, ExitCode};
 use crate::fingerprint::is_16_hex_pin_shape;
 use crate::tracked_files::{get_git_config_email, resolve_repo_relative_input, PathResolveMode};
@@ -40,10 +40,13 @@ pub(crate) fn resolve_allowance_anchor(
     Ok((repo_id, pin))
 }
 
-/// Records files as allowed for encryption on this machine.
+/// Records paths (files or directories) as allowed for encryption on this
+/// machine.
 ///
-/// Paths are resolved exactly like add: the file must exist, canonicalise
-/// inside the repository, and is stored repo-relative. The record lives in
+/// Paths are resolved exactly like add: the file or directory must exist,
+/// canonicalise inside the repository, and is stored repo-relative. A
+/// directory is allowed as one path: consent covers the directory path,
+/// not its inner files. The record lives in
 /// the key store, keyed by the trust pin and the principal from git config
 /// user.email. hide refuses to first-encrypt a tracked path that was never
 /// allowed on this machine.
@@ -66,6 +69,10 @@ pub fn cmd_allow(
             PathResolveMode::CanonicaliseRequireExists,
             "allow",
         )?;
+
+        // The same validation add runs: a directory is allowed as one
+        // path, and a symlink root, ancestor, or inner link is refused.
+        classify_resolved_path_kind(repo_root, file, &relative)?;
 
         // The same heads-up add gives: a ciphertext swallowed by a broad
         // ignore rule would never reach the repository. Hide refuses

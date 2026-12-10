@@ -9,12 +9,12 @@ use age::secrecy::ExposeSecret;
 use clap::Parser as _;
 use git_veil::cli::{Cli, Commands};
 use git_veil::{
-    cmd_add_file, cmd_add_file_with_force, cmd_add_key, cmd_cat, cmd_changes, cmd_clean,
+    cmd_add_file, cmd_add_file_with_force, cmd_add_key, cmd_allow, cmd_cat, cmd_changes, cmd_clean,
     cmd_forget, cmd_hide, cmd_import, cmd_init, cmd_list_keys, cmd_remove_file, cmd_remove_key,
     cmd_repo_id, cmd_reveal, cmd_verify_keys, cmd_whoami, derive_repo_id, exit_code_of,
     export_public_key, generate_signing_keypair, generate_x25519_private_key, get_remote_push_url,
-    x25519_public_key_encoding, AllowanceStore, ExitCode, Keyring, TrackedFiles, TrustPinStore,
-    TrustStore,
+    x25519_public_key_encoding, AllowanceStore, ExitCode, Keyring, TrackedFiles, TrackedKind,
+    TrustPinStore, TrustStore,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2327,4 +2327,324 @@ fn test_tell_is_an_unknown_subcommand() {
         stderr.contains("unrecognized subcommand"),
         "clap reports the unknown subcommand: {stderr}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Directory tracking through add-file and allow
+// ---------------------------------------------------------------------------
+
+/// Creates a directory tree under the fixture repo with the given inner
+/// files, and returns the repo-relative path of the tree root.
+fn create_dir_tree(fixture: &TestRepo, root: &str, inner_files: &[&str]) -> PathBuf {
+    let tree = fixture.repo.join(root);
+    fs::create_dir_all(&tree).expect("create tree root");
+    for inner in inner_files {
+        let path = tree.join(inner);
+        fs::create_dir_all(path.parent().unwrap()).expect("create inner parent");
+        fs::write(&path, format!("{inner}\n")).expect("write inner file");
+    }
+    PathBuf::from(root)
+}
+
+#[test]
+fn test_add_file_directory_records_one_entry_and_gitignores_root() {
+    let fixture = TestRepo::new("add-file-directory");
+    let root = create_dir_tree(
+        &fixture,
+        "docs/confidential",
+        &["notes.md", "sub/config.yml", "sub/deep/leaf.txt"],
+    );
+
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("add-file directory");
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert_eq!(tracked.len(), 1, "a directory is one manifest entry");
+    assert_eq!(
+        tracked.kind_of(&root),
+        Some(TrackedKind::Directory),
+        "the entry must be typed as a directory"
+    );
+    // Inner filenames are not separate manifest entries.
+    for inner in [
+        "docs/confidential/notes.md",
+        "docs/confidential/sub/config.yml",
+        "docs/confidential/sub/deep/leaf.txt",
+    ] {
+        assert!(
+            !tracked.contains(&PathBuf::from(inner)),
+            "{inner} must not be a separate manifest entry"
+        );
+    }
+
+    // The root itself is gitignored by a literal rule, confirmed by git.
+    let gitignore = fs::read_to_string(fixture.repo.join(".gitignore")).unwrap();
+    assert!(
+        gitignore.contains("docs/confidential"),
+        "the directory root must be gitignored: {gitignore}"
+    );
+    let output = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["check-ignore", "--", "docs/confidential"])
+        .output()
+        .expect("git check-ignore");
+    assert!(
+        output.status.success(),
+        "git must confirm the directory root is ignored"
+    );
+
+    // add-file-implies-allow consent covers the directory path.
+    let repo_id =
+        derive_repo_id(&get_remote_push_url(&fixture.repo.path, "origin").unwrap()).unwrap();
+    let pin = TrustPinStore::read_pin(&fixture.key_store.path, &repo_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        AllowanceStore::contains(
+            &fixture.key_store.path,
+            &repo_id,
+            &pin,
+            "owner@example.com",
+            &root
+        ),
+        "add-file must record the directory allowance"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_root_symlink() {
+    let fixture = TestRepo::new("add-file-dir-root-link");
+    fs::create_dir_all(fixture.repo.join("real")).unwrap();
+    fs::write(fixture.repo.join("real/secret.txt"), b"secret\n").unwrap();
+    std::os::unix::fs::symlink(fixture.repo.join("real"), fixture.repo.join("docs")).unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a symlink directory root must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(
+        tracked.is_empty(),
+        "nothing may be tracked after the refusal"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_ancestor_symlink() {
+    let fixture = TestRepo::new("add-file-dir-ancestor-link");
+    fs::create_dir_all(fixture.repo.join("real/inner")).unwrap();
+    fs::write(fixture.repo.join("real/inner/secret.txt"), b"secret\n").unwrap();
+    std::os::unix::fs::symlink(fixture.repo.join("real"), fixture.repo.join("docs")).unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/inner".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a symlink ancestor must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(
+        tracked.is_empty(),
+        "nothing may be tracked after the refusal"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_inner_symlink() {
+    let fixture = TestRepo::new("add-file-dir-inner-link");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    std::os::unix::fs::symlink(
+        fixture.repo.join("docs/confidential/notes.md"),
+        fixture.repo.join("docs/confidential/escape"),
+    )
+    .unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("an inner symlink must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(
+        tracked.is_empty(),
+        "nothing may be tracked after the refusal"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_fifo() {
+    let fixture = TestRepo::new("add-file-dir-fifo");
+    create_dir_tree(&fixture, "docs/confidential", &[]);
+    let fifo = fixture.repo.join("docs/confidential/pipe");
+    let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    unsafe {
+        assert_eq!(libc::mkfifo(c_path.as_ptr(), 0o600), 0, "mkfifo");
+    }
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a non-regular file must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_hard_links() {
+    let fixture = TestRepo::new("add-file-dir-hardlink");
+    create_dir_tree(&fixture, "docs/confidential", &["a.txt"]);
+    std::fs::hard_link(
+        fixture.repo.join("docs/confidential/a.txt"),
+        fixture.repo.join("docs/confidential/b.txt"),
+    )
+    .unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a hard-linked file must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+}
+
+#[test]
+fn test_add_file_directory_overlap_with_tracked_file_is_refused() {
+    let fixture = TestRepo::new("add-file-dir-overlap-file");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential/notes.md".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("track an inner file");
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a directory overlapping a tracked file must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::InvalidManifest as i32);
+    assert!(format!("{err:#}").contains("overlaps"));
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert_eq!(
+        tracked.len(),
+        1,
+        "the refused directory add must not add an entry"
+    );
+    assert_eq!(
+        tracked.kind_of(&PathBuf::from("docs/confidential/notes.md")),
+        Some(TrackedKind::File)
+    );
+}
+
+#[test]
+fn test_add_file_directory_overlap_with_tracked_directory_is_refused() {
+    let fixture = TestRepo::new("add-file-dir-overlap-dir");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("track the directory");
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential/notes.md".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a descendant of a tracked directory must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::InvalidManifest as i32);
+    assert!(format!("{err:#}").contains("overlaps"));
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert_eq!(
+        tracked.len(),
+        1,
+        "the refused descendant add must not add an entry"
+    );
+}
+
+#[test]
+fn test_allow_directory_records_directory_allowance() {
+    let fixture = TestRepo::new("allow-directory");
+    let root = create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+
+    cmd_allow(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("allow directory");
+
+    let repo_id =
+        derive_repo_id(&get_remote_push_url(&fixture.repo.path, "origin").unwrap()).unwrap();
+    let pin = TrustPinStore::read_pin(&fixture.key_store.path, &repo_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        AllowanceStore::contains(
+            &fixture.key_store.path,
+            &repo_id,
+            &pin,
+            "owner@example.com",
+            &root
+        ),
+        "allow must record the directory allowance for the directory path"
+    );
+
+    // allow touches the manifest: only the key-store consent record.
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(tracked.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_allow_directory_refuses_symlink_root() {
+    let fixture = TestRepo::new("allow-directory-link");
+    fs::create_dir_all(fixture.repo.join("real")).unwrap();
+    fs::write(fixture.repo.join("real/secret.txt"), b"secret\n").unwrap();
+    std::os::unix::fs::symlink(fixture.repo.join("real"), fixture.repo.join("docs")).unwrap();
+
+    let err = cmd_allow(
+        &fixture.repo.path,
+        vec!["docs".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a symlink directory root must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
 }

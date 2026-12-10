@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH git-veil-allow 1  "git-veil-allow " 
 .SH NAME
-git\-veil\-allow \- Allow files for encryption on this machine
+git\-veil\-allow \- Allow files and directories for encryption on this machine
 .SH SYNOPSIS
 \fBgit\-veil allow\fR [\fB\-\-git\-remote\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIFILES\fR> 
 .SH DESCRIPTION
-Allow files for encryption on this machine
+Allow files and directories for encryption on this machine
 .SH OPTIONS
 .TP
 \fB\-\-git\-remote\fR \fI<REMOTE>\fR [default: origin]
@@ -18,19 +18,22 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 <\fIFILES\fR>
 File(s) to allow
 .SH EXTRA
-Records paths in the machine\-local allowance store in your key store:
-this repository, anchored by the trust pin, and this git user, have
-allowed these paths for encryption. tracked.json is committed and
-unsigned, so any repo writer can nominate a path in it; hide refuses to
-first\-encrypt a tracked path that was never allowed on this machine
-(exit code 72). Once recorded, an allowance survives manifest changes
-and never needs re\-recording. remove\-key purges the allowance record
-of a removed principal.
+Records paths (files or directories) in the machine\-local allowance store
+in your key store: this repository, anchored by the trust pin, and this
+git user, have allowed these paths for encryption. tracked.json is
+committed and unsigned, so any repo writer can nominate a path in it;
+hide refuses to first\-encrypt a tracked path that was never allowed on
+this machine (exit code 72). Once recorded, an allowance survives
+manifest changes and never needs re\-recording. remove\-key purges the
+allowance record of a removed principal.
 
-allow resolves paths exactly like add\-file: the file must exist and resolve
-inside the repository. add\-file records the allowance too, so allow is only
-needed for a path someone else nominated, or to allow a path under a
-principal the manifest nomination did not run for.
+allow resolves paths exactly like add\-file: the file or directory must
+exist and resolve inside the repository, and a directory root, ancestor,
+or inner symlink is refused. A directory is allowed as one path: consent
+covers the directory path, not its inner files. add\-file records the
+allowance too, so allow is only needed for a path someone else nominated,
+or to allow a path under a principal the manifest nomination did not run
+for.
 
 allow reads your principal from git config user.email and requires an
 established trust pin (git\-veil trust) on this machine.

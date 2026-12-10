@@ -415,13 +415,18 @@ EXAMPLES
         key_store: Option<PathBuf>,
     },
 
-    /// Track files for encryption
+    /// Track files and directories for encryption
     #[command(alias = "add")]
     #[command(after_long_help = "\
-Tracks files for encryption in .git-veil/tracked.json (stored
-repo-relative). Nothing is encrypted yet - hide does that. Files must
-exist, and a symlink must resolve inside the repository, so hide can
+Tracks files and directories for encryption in .git-veil/tracked.json
+(stored repo-relative). Nothing is encrypted yet - hide does that. Files
+must exist, and a symlink must resolve inside the repository, so hide can
 never be tricked into reading or deleting a file outside the repo.
+
+A directory is tracked as one entry and one sibling <directory>.secret
+ciphertext; inner filenames do not become separate manifest entries. The
+directory root, every existing ancestor, and the complete tree must be
+symlink-free and contain only regular files and directories.
 
 The manifest nomination is also your standing instruction, so each added
 path is recorded in the machine-local allowance store in your key store:
@@ -453,21 +458,24 @@ EXAMPLES
         remote: String,
     },
 
-    /// Allow files for encryption on this machine
+    /// Allow files and directories for encryption on this machine
     #[command(after_long_help = "\
-Records paths in the machine-local allowance store in your key store:
-this repository, anchored by the trust pin, and this git user, have
-allowed these paths for encryption. tracked.json is committed and
-unsigned, so any repo writer can nominate a path in it; hide refuses to
-first-encrypt a tracked path that was never allowed on this machine
-(exit code 72). Once recorded, an allowance survives manifest changes
-and never needs re-recording. remove-key purges the allowance record
-of a removed principal.
+Records paths (files or directories) in the machine-local allowance store
+in your key store: this repository, anchored by the trust pin, and this
+git user, have allowed these paths for encryption. tracked.json is
+committed and unsigned, so any repo writer can nominate a path in it;
+hide refuses to first-encrypt a tracked path that was never allowed on
+this machine (exit code 72). Once recorded, an allowance survives
+manifest changes and never needs re-recording. remove-key purges the
+allowance record of a removed principal.
 
-allow resolves paths exactly like add-file: the file must exist and resolve
-inside the repository. add-file records the allowance too, so allow is only
-needed for a path someone else nominated, or to allow a path under a
-principal the manifest nomination did not run for.
+allow resolves paths exactly like add-file: the file or directory must
+exist and resolve inside the repository, and a directory root, ancestor,
+or inner symlink is refused. A directory is allowed as one path: consent
+covers the directory path, not its inner files. add-file records the
+allowance too, so allow is only needed for a path someone else nominated,
+or to allow a path under a principal the manifest nomination did not run
+for.
 
 allow reads your principal from git config user.email and requires an
 established trust pin (git-veil trust) on this machine.
