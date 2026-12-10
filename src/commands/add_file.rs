@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+#[cfg(unix)]
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;

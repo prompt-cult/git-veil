@@ -138,7 +138,7 @@ mod tests {
     fn directory_allowances_use_forward_slashes_on_disk_and_in_lookups() {
         let key_store = tempfile::tempdir().unwrap();
         let relative = Path::new("docs").join("confidential");
-        AllowanceStore::record(key_store.path(), "repo", "pin", "principal", relative).unwrap();
+        AllowanceStore::record(key_store.path(), "repo", "pin", "principal", &relative).unwrap();
 
         let content = fs::read_to_string(record_path(key_store.path())).unwrap();
         assert_eq!(content, "docs/confidential\n");
