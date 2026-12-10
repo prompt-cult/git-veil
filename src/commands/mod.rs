@@ -5,6 +5,7 @@ pub mod cat;
 pub mod changes;
 pub mod clean;
 pub mod export;
+pub mod export_archive;
 pub mod export_pin;
 pub mod fingerprint;
 pub mod forget;

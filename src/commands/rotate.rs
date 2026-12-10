@@ -100,7 +100,7 @@ pub(crate) fn index_state(
             .parent()
             .expect("file_name is Some, so a parent exists")
             .join(stem);
-        if tracked.files.contains(&plaintext) {
+        if tracked.contains(&plaintext) {
             established.insert(plaintext);
         } else {
             orphans.push(line);
@@ -189,10 +189,10 @@ pub fn cmd_rotate(repo_root: &Path, remote_name: &str, key_store: &Path) -> Resu
     // copy would otherwise remain decryptable by the old ring while the
     // ceremony completed.
     let mut index_only: Vec<PathBuf> = Vec::new();
-    for file in &tracked.files {
+    for file in tracked.paths() {
         let ciphertext_path = encrypted_path_for(repo_root, file);
         if established.contains(file) && !ciphertext_path.exists() {
-            index_only.push(file.clone());
+            index_only.push(file.to_path_buf());
         }
     }
     let gate_cell = RotateCell {
@@ -254,7 +254,7 @@ pub fn cmd_rotate(repo_root: &Path, remote_name: &str, key_store: &Path) -> Resu
         anyhow::bail!("rotation security gate refused");
     }
 
-    if tracked.files.is_empty() {
+    if tracked.is_empty() {
         // Nothing to re-encrypt: the pass is complete, so it consumes the
         // stamp. Files added later are encrypted to the current ring from
         // the start.
@@ -276,10 +276,10 @@ pub fn cmd_rotate(repo_root: &Path, remote_name: &str, key_store: &Path) -> Resu
     // skipped with a note: the pass reports honestly what it did and did
     // not rotate.
     let mut scoped: Vec<PathBuf> = Vec::new();
-    for file in &tracked.files {
+    for file in tracked.paths() {
         let ciphertext_path = encrypted_path_for(repo_root, file);
         if ciphertext_path.exists() {
-            scoped.push(file.clone());
+            scoped.push(file.to_path_buf());
         } else {
             eprintln!(
                 "skipped: no .secret ciphertext on disk, nothing to re-encrypt: {}",

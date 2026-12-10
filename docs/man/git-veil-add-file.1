@@ -2,11 +2,11 @@
 .el .ds Aq '
 .TH git-veil-add-file 1  "git-veil-add-file " 
 .SH NAME
-git\-veil\-add\-file \- Track files for encryption
+git\-veil\-add\-file \- Track files and directories for encryption
 .SH SYNOPSIS
 \fBgit\-veil add\-file\fR [\fB\-\-force\fR] [\fB\-\-git\-remote\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIFILES\fR] 
 .SH DESCRIPTION
-Track files for encryption
+Track files and directories for encryption
 .SH OPTIONS
 .TP
 \fB\-\-force\fR \fI<FILE>\fR
@@ -21,10 +21,15 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 [\fIFILES\fR]
 File(s) to add
 .SH EXTRA
-Tracks files for encryption in .git\-veil/tracked.json (stored
-repo\-relative). Nothing is encrypted yet \- hide does that. Files must
-exist, and a symlink must resolve inside the repository, so hide can
+Tracks files and directories for encryption in .git\-veil/tracked.json
+(stored repo\-relative). Nothing is encrypted yet \- hide does that. Files
+must exist, and a symlink must resolve inside the repository, so hide can
 never be tricked into reading or deleting a file outside the repo.
+
+A directory is tracked as one entry and one sibling <directory>.secret
+ciphertext; inner filenames do not become separate manifest entries. The
+directory root, every existing ancestor, and the complete tree must be
+symlink\-free and contain only regular files and directories.
 
 The manifest nomination is also your standing instruction, so each added
 path is recorded in the machine\-local allowance store in your key store:

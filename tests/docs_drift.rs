@@ -436,6 +436,7 @@ fn test_docs_one_home_gate() {
         "fingerprint",
         "import",
         "export",
+        "export-archive",
         "init",
         "clean",
         "whoami",

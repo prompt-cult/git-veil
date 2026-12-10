@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH git-veil 1  "git-veil 0.20.6" 
+.TH git-veil 1  "git-veil 0.21.0" 
 .SH NAME
 git\-veil \- Git secret management using "age" encryption
 .SH SYNOPSIS
@@ -50,10 +50,10 @@ git\-veil\-remove\-key(1)
 Remove a collaborator from the keyring and re\-sign it
 .TP
 git\-veil\-add\-file(1)
-Track files for encryption
+Track files and directories for encryption
 .TP
 git\-veil\-allow(1)
-Allow files for encryption on this machine
+Allow files and directories for encryption on this machine
 .TP
 git\-veil\-remove\-file(1)
 Untrack files (deletes the sibling .secret unless \-\-keep\-ciphertext)
@@ -62,7 +62,7 @@ git\-veil\-list(1)
 List all tracked files
 .TP
 git\-veil\-hide(1)
-Encrypt named tracked files to the keyring
+Encrypt named tracked files and directories to the keyring
 .TP
 git\-veil\-rotate(1)
 Re\-encrypt every tracked ciphertext to the current keyring
@@ -72,6 +72,9 @@ Decrypt named tracked files back to plaintext
 .TP
 git\-veil\-cat(1)
 Decrypt a single tracked file to stdout
+.TP
+git\-veil\-export\-archive(1)
+Write the exact decrypted tar.gz archive of a tracked directory to a new path
 .TP
 git\-veil\-changes(1)
 Report where plaintext differs from the last hidden version
@@ -106,4 +109,4 @@ Write roff man pages (git\-veil.1 plus one per subcommand) to a directory
 git\-veil\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH VERSION
-v0.20.6
+v0.21.0

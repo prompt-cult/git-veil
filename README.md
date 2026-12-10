@@ -302,6 +302,7 @@ the workflow differ. One payoff is a smaller binary.
 | `rotate`         | Deliver the due ring-change pass: re-encrypt every tracked ciphertext to the current keyring, in memory, plaintexts untouched |
 | `reveal`         | Decrypt the named tracked files back to plaintext (never gated) |
 | `cat`            | Decrypt a single tracked file to stdout                                 |
+| `export-archive` | Write the exact decrypted tar.gz archive of a tracked directory to a new path (never overwrites; mode 0600 on Unix) |
 | `changes`        | Report where plaintext differs from the last hidden version             |
 | `repo-id`        | Show the repository ID derived from the git remote push URL             |
 | `whoami`         | Show the principal git-veil will use                        |

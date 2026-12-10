@@ -64,6 +64,12 @@ pub enum ExitCode {
     /// `add-key` refuses a label that is already in the keyring; a key is
     /// never replaced.
     DuplicatePrincipalLabel = 73,
+    /// The decrypted bytes are not a valid git-veil directory archive, or
+    /// use an unsupported archive structure.
+    InvalidDirectoryArchive = 74,
+    /// The typed tracked manifest is invalid: duplicate, overlapping, or
+    /// kind-conflicting entries, or a malformed typed entry.
+    InvalidManifest = 75,
 }
 
 impl ExitCode {
@@ -91,6 +97,8 @@ impl ExitCode {
         ExitCode::UnsafePath,
         ExitCode::UnintendedEncryption,
         ExitCode::DuplicatePrincipalLabel,
+        ExitCode::InvalidDirectoryArchive,
+        ExitCode::InvalidManifest,
     ];
 
     /// The enum name, as printed by `git-veil error-codes`.
@@ -118,6 +126,8 @@ impl ExitCode {
             ExitCode::UnsafePath => "UnsafePath",
             ExitCode::UnintendedEncryption => "UnintendedEncryption",
             ExitCode::DuplicatePrincipalLabel => "DuplicatePrincipalLabel",
+            ExitCode::InvalidDirectoryArchive => "InvalidDirectoryArchive",
+            ExitCode::InvalidManifest => "InvalidManifest",
         }
     }
 
@@ -167,6 +177,12 @@ impl ExitCode {
             }
             ExitCode::DuplicatePrincipalLabel => {
                 "add-key refuses a label already in the keyring; a key is never replaced"
+            }
+            ExitCode::InvalidDirectoryArchive => {
+                "Decrypted bytes are not a valid git-veil directory archive, or use an unsupported archive structure"
+            }
+            ExitCode::InvalidManifest => {
+                "the typed tracked manifest is invalid: a duplicate, overlapping, kind-conflicting, or malformed entry"
             }
         }
     }

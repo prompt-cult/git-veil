@@ -12,7 +12,7 @@ pub fn cmd_list(repo_root: &Path) -> Result<()> {
     let tracked_path = repo_root.join(".git-veil/tracked.json");
     let tracked = TrackedFiles::load(&tracked_path)?;
 
-    for file in &tracked.files {
+    for file in tracked.paths() {
         println!("{}", file.display());
     }
     Ok(())

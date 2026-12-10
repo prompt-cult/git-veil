@@ -9,12 +9,13 @@ use age::secrecy::ExposeSecret;
 use clap::Parser as _;
 use git_veil::cli::{Cli, Commands};
 use git_veil::{
-    cmd_add_file, cmd_add_file_with_force, cmd_add_key, cmd_cat, cmd_changes, cmd_clean,
-    cmd_forget, cmd_hide, cmd_import, cmd_init, cmd_list_keys, cmd_remove_file, cmd_remove_key,
-    cmd_repo_id, cmd_reveal, cmd_verify_keys, cmd_whoami, derive_repo_id, exit_code_of,
+    cmd_add_file, cmd_add_file_with_force, cmd_add_key, cmd_allow, cmd_cat, cmd_changes, cmd_clean,
+    cmd_export_archive, cmd_forget, cmd_hide, cmd_import, cmd_init, cmd_list_keys, cmd_remove_file,
+    cmd_remove_key, cmd_repo_id, cmd_reveal, cmd_verify_keys, cmd_whoami,
+    decrypt_with_x25519_private_key, derive_repo_id, encrypt_to_x25519_public_keys, exit_code_of,
     export_public_key, generate_signing_keypair, generate_x25519_private_key, get_remote_push_url,
-    x25519_public_key_encoding, AllowanceStore, ExitCode, Keyring, TrackedFiles, TrustPinStore,
-    TrustStore,
+    parse_directory_archive, parse_x25519_public_key, x25519_public_key_encoding, AllowanceStore,
+    ExitCode, Keyring, TrackedFiles, TrackedKind, TrustPinStore, TrustStore,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -207,8 +208,7 @@ impl TestRepo {
     fn tracked_names(&self) -> Vec<String> {
         TrackedFiles::load(&self.repo.path.join(".git-veil/tracked.json"))
             .unwrap()
-            .files
-            .iter()
+            .paths()
             .map(|p| p.to_string_lossy().to_string())
             .collect()
     }
@@ -591,7 +591,7 @@ fn test_failed_add_file_leaves_no_allowance() {
 
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
     assert!(
-        !tracked.files.contains(&good),
+        !tracked.contains(&good),
         "a failed add-file must not track the earlier path"
     );
     assert!(
@@ -616,7 +616,7 @@ fn test_add_file_refuses_secret_suffix_unless_path_is_named_with_force() {
     assert!(message.contains("tracks the plaintext name"), "{message}");
     assert!(message.contains("--force fixture.secret"), "{message}");
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
-    assert!(!tracked.files.contains(&PathBuf::from("fixture.secret")));
+    assert!(!tracked.contains(&PathBuf::from("fixture.secret")));
 
     cmd_add_file_with_force(
         &fixture.repo.path,
@@ -627,7 +627,7 @@ fn test_add_file_refuses_secret_suffix_unless_path_is_named_with_force() {
     )
     .expect("a named --force path explicitly opts into tracking a .secret plaintext");
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.contains(&PathBuf::from("fixture.secret")));
+    assert!(tracked.contains(&PathBuf::from("fixture.secret")));
 }
 
 #[test]
@@ -651,7 +651,7 @@ fn test_successful_add_file_records_allowance() {
     .expect("add-file");
 
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.contains(&encrypted));
+    assert!(tracked.contains(&encrypted));
     assert!(
         AllowanceStore::contains(
             &fixture.key_store.path,
@@ -687,9 +687,9 @@ fn test_add_file_and_list_files() {
     .expect("add-file config.yml");
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert_eq!(tracked.files.len(), 2);
-    assert!(tracked.files.contains(&PathBuf::from(".env")));
-    assert!(tracked.files.contains(&PathBuf::from("config.yml")));
+    assert_eq!(tracked.len(), 2);
+    assert!(tracked.contains(&PathBuf::from(".env")));
+    assert!(tracked.contains(&PathBuf::from("config.yml")));
 }
 
 /// `list` is pure unix: stdout is exactly one repo-relative tracked path
@@ -756,7 +756,7 @@ fn test_remove_file_untracks_file() {
     cmd_remove_file(&fixture.repo.path, vec![".env".to_string()], false).expect("remove-file");
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.is_empty());
+    assert!(tracked.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -2273,7 +2273,7 @@ fn test_add_alias_tracks_files() {
     );
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.contains(&PathBuf::from(".env")));
+    assert!(tracked.contains(&PathBuf::from(".env")));
 }
 
 /// `git-veil rm` is a retained alias of `git-veil remove-file`.
@@ -2304,7 +2304,7 @@ fn test_rm_alias_untracks_files() {
     );
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.is_empty());
+    assert!(tracked.is_empty());
 }
 
 /// `tell` is a hard cut: the retired name is an unknown subcommand, a
@@ -2327,5 +2327,1546 @@ fn test_tell_is_an_unknown_subcommand() {
     assert!(
         stderr.contains("unrecognized subcommand"),
         "clap reports the unknown subcommand: {stderr}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Directory tracking through add-file and allow
+// ---------------------------------------------------------------------------
+
+/// Creates a directory tree under the fixture repo with the given inner
+/// files, and returns the repo-relative path of the tree root.
+fn create_dir_tree(fixture: &TestRepo, root: &str, inner_files: &[&str]) -> PathBuf {
+    let tree = fixture.repo.join(root);
+    fs::create_dir_all(&tree).expect("create tree root");
+    for inner in inner_files {
+        let path = tree.join(inner);
+        fs::create_dir_all(path.parent().unwrap()).expect("create inner parent");
+        fs::write(&path, format!("{inner}\n")).expect("write inner file");
+    }
+    PathBuf::from(root)
+}
+
+#[test]
+fn test_add_file_directory_records_one_entry_and_gitignores_root() {
+    let fixture = TestRepo::new("add-file-directory");
+    let root = create_dir_tree(
+        &fixture,
+        "docs/confidential",
+        &["notes.md", "sub/config.yml", "sub/deep/leaf.txt"],
+    );
+
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("add-file directory");
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert_eq!(tracked.len(), 1, "a directory is one manifest entry");
+    assert_eq!(
+        tracked.kind_of(&root),
+        Some(TrackedKind::Directory),
+        "the entry must be typed as a directory"
+    );
+    // Inner filenames are not separate manifest entries.
+    for inner in [
+        "docs/confidential/notes.md",
+        "docs/confidential/sub/config.yml",
+        "docs/confidential/sub/deep/leaf.txt",
+    ] {
+        assert!(
+            !tracked.contains(&PathBuf::from(inner)),
+            "{inner} must not be a separate manifest entry"
+        );
+    }
+
+    // The root itself is gitignored by a literal rule, confirmed by git.
+    let gitignore = fs::read_to_string(fixture.repo.join(".gitignore")).unwrap();
+    assert!(
+        gitignore.contains("docs/confidential"),
+        "the directory root must be gitignored: {gitignore}"
+    );
+    let output = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["check-ignore", "--", "docs/confidential"])
+        .output()
+        .expect("git check-ignore");
+    assert!(
+        output.status.success(),
+        "git must confirm the directory root is ignored"
+    );
+
+    // add-file-implies-allow consent covers the directory path.
+    let repo_id =
+        derive_repo_id(&get_remote_push_url(&fixture.repo.path, "origin").unwrap()).unwrap();
+    let pin = TrustPinStore::read_pin(&fixture.key_store.path, &repo_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        AllowanceStore::contains(
+            &fixture.key_store.path,
+            &repo_id,
+            &pin,
+            "owner@example.com",
+            &root
+        ),
+        "add-file must record the directory allowance"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_root_symlink() {
+    let fixture = TestRepo::new("add-file-dir-root-link");
+    fs::create_dir_all(fixture.repo.join("real")).unwrap();
+    fs::write(fixture.repo.join("real/secret.txt"), b"secret\n").unwrap();
+    std::os::unix::fs::symlink(fixture.repo.join("real"), fixture.repo.join("docs")).unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a symlink directory root must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(
+        tracked.is_empty(),
+        "nothing may be tracked after the refusal"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_ancestor_symlink() {
+    let fixture = TestRepo::new("add-file-dir-ancestor-link");
+    fs::create_dir_all(fixture.repo.join("real/inner")).unwrap();
+    fs::write(fixture.repo.join("real/inner/secret.txt"), b"secret\n").unwrap();
+    std::os::unix::fs::symlink(fixture.repo.join("real"), fixture.repo.join("docs")).unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/inner".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a symlink ancestor must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(
+        tracked.is_empty(),
+        "nothing may be tracked after the refusal"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_inner_symlink() {
+    let fixture = TestRepo::new("add-file-dir-inner-link");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    std::os::unix::fs::symlink(
+        fixture.repo.join("docs/confidential/notes.md"),
+        fixture.repo.join("docs/confidential/escape"),
+    )
+    .unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("an inner symlink must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(
+        tracked.is_empty(),
+        "nothing may be tracked after the refusal"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_fifo() {
+    let fixture = TestRepo::new("add-file-dir-fifo");
+    create_dir_tree(&fixture, "docs/confidential", &[]);
+    let fifo = fixture.repo.join("docs/confidential/pipe");
+    let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    unsafe {
+        assert_eq!(libc::mkfifo(c_path.as_ptr(), 0o600), 0, "mkfifo");
+    }
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a non-regular file must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_file_directory_refuses_hard_links() {
+    let fixture = TestRepo::new("add-file-dir-hardlink");
+    create_dir_tree(&fixture, "docs/confidential", &["a.txt"]);
+    std::fs::hard_link(
+        fixture.repo.join("docs/confidential/a.txt"),
+        fixture.repo.join("docs/confidential/b.txt"),
+    )
+    .unwrap();
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a hard-linked file must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+}
+
+#[test]
+fn test_add_file_directory_overlap_with_tracked_file_is_refused() {
+    let fixture = TestRepo::new("add-file-dir-overlap-file");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential/notes.md".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("track an inner file");
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a directory overlapping a tracked file must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::InvalidManifest as i32);
+    assert!(format!("{err:#}").contains("overlaps"));
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert_eq!(
+        tracked.len(),
+        1,
+        "the refused directory add must not add an entry"
+    );
+    assert_eq!(
+        tracked.kind_of(&PathBuf::from("docs/confidential/notes.md")),
+        Some(TrackedKind::File)
+    );
+}
+
+#[test]
+fn test_add_file_directory_overlap_with_tracked_directory_is_refused() {
+    let fixture = TestRepo::new("add-file-dir-overlap-dir");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("track the directory");
+
+    let err = cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential/notes.md".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a descendant of a tracked directory must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::InvalidManifest as i32);
+    assert!(format!("{err:#}").contains("overlaps"));
+
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert_eq!(
+        tracked.len(),
+        1,
+        "the refused descendant add must not add an entry"
+    );
+}
+
+#[test]
+fn test_allow_directory_records_directory_allowance() {
+    let fixture = TestRepo::new("allow-directory");
+    let root = create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+
+    cmd_allow(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("allow directory");
+
+    let repo_id =
+        derive_repo_id(&get_remote_push_url(&fixture.repo.path, "origin").unwrap()).unwrap();
+    let pin = TrustPinStore::read_pin(&fixture.key_store.path, &repo_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        AllowanceStore::contains(
+            &fixture.key_store.path,
+            &repo_id,
+            &pin,
+            "owner@example.com",
+            &root
+        ),
+        "allow must record the directory allowance for the directory path"
+    );
+
+    // allow touches the manifest: only the key-store consent record.
+    let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
+    assert!(tracked.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_allow_directory_refuses_symlink_root() {
+    let fixture = TestRepo::new("allow-directory-link");
+    fs::create_dir_all(fixture.repo.join("real")).unwrap();
+    fs::write(fixture.repo.join("real/secret.txt"), b"secret\n").unwrap();
+    std::os::unix::fs::symlink(fixture.repo.join("real"), fixture.repo.join("docs")).unwrap();
+
+    let err = cmd_allow(
+        &fixture.repo.path,
+        vec!["docs".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("a symlink directory root must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+}
+
+// ---------------------------------------------------------------------------
+// Directory hide: packed-tree ciphertext and shredding
+// ---------------------------------------------------------------------------
+
+/// The directory-secret fixture: a collaborator on the ring, a tracked
+/// directory tree, and the repo-relative tracked root.
+fn dir_hide_fixture(
+    label: &str,
+    inner_files: &[&str],
+) -> (TestRepo, PathBuf, age::x25519::Identity) {
+    let fixture = TestRepo::new(label);
+    let (collab_identity, _) = fixture.add_collaborator("alice@example.com");
+    fixture.import_identity(&collab_identity, "alice.age");
+    let root = create_dir_tree(&fixture, "docs/confidential", inner_files);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("add-file directory");
+    (fixture, root, collab_identity)
+}
+
+/// The sorted packed file paths of a decrypted directory archive.
+fn archive_file_paths(archive: &git_veil::Archive) -> Vec<String> {
+    let mut paths: Vec<String> = archive
+        .file_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn test_hide_directory_creates_valid_ciphertext_and_removes_tree_by_default() {
+    let (fixture, _root, collab_identity) = dir_hide_fixture(
+        "hide-directory",
+        &["notes.md", "sub/config.yml", "sub/deep/leaf.txt"],
+    );
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists(), "the sibling ciphertext must exist");
+    let ciphertext = fs::read(&secret).unwrap();
+    assert!(
+        ciphertext.starts_with(b"age-encryption.org"),
+        "the archive must be encrypted as age ciphertext"
+    );
+
+    let decrypted = decrypt_with_x25519_private_key(&ciphertext, &collab_identity).unwrap();
+    let archive = parse_directory_archive(&decrypted).expect("decrypted archive must validate");
+    assert_eq!(
+        archive_file_paths(&archive),
+        vec![
+            "notes.md".to_string(),
+            "sub/config.yml".to_string(),
+            "sub/deep/leaf.txt".to_string(),
+        ],
+        "the archive must carry exactly the packed tree files"
+    );
+
+    // The whole tree is gone by default, empty directories included; the
+    // parent above the tracked root stays.
+    assert!(!fixture.repo.join("docs/confidential").exists());
+    assert!(!fixture.repo.join("docs/confidential/notes.md").exists());
+    assert!(!fixture.repo.join("docs/confidential/sub").exists());
+    assert!(fixture.repo.join("docs").is_dir());
+}
+
+#[test]
+fn test_hide_directory_keep_plaintext_retains_tree() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-keep", &["notes.md", "sub/config.yml"]);
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory --keep-plaintext");
+
+    assert!(fixture.repo.join("docs/confidential/notes.md").exists());
+    assert!(fixture
+        .repo
+        .join("docs/confidential/sub/config.yml")
+        .exists());
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_hide_directory_refuses_link_introduced_after_add_before_writes() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-link-after-add", &["notes.md"]);
+    std::os::unix::fs::symlink(
+        fixture.repo.join("notes.md"),
+        fixture.repo.join("docs/confidential/escape"),
+    )
+    .unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("a symlink inside the tree must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    assert!(
+        !fixture.repo.join("docs/confidential.secret").exists(),
+        "no ciphertext may be written before packing succeeds"
+    );
+    assert!(
+        fixture.repo.join("docs/confidential/notes.md").exists(),
+        "the tree must be untouched by the refusal"
+    );
+}
+
+#[test]
+fn test_hide_directory_ciphertext_ignored_exits_40() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-ignored-secret", &["notes.md"]);
+    // A broad `*.secret` rule swallows the directory ciphertext: hide must
+    // refuse rather than write a ciphertext that can never be committed.
+    fs::write(
+        fixture.repo.join(".gitignore"),
+        b"docs/confidential\n*.secret\n",
+    )
+    .unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("an ignored ciphertext path must refuse");
+    assert_eq!(
+        exit_code_of(&err),
+        ExitCode::CiphertextIgnored as i32,
+        "unexpected refusal: {err:#}"
+    );
+
+    assert!(!fixture.repo.join("docs/confidential.secret").exists());
+    assert!(fixture.repo.join("docs/confidential/notes.md").exists());
+}
+
+#[test]
+fn test_hide_directory_missing_allowance_exits_72_even_when_established() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-no-allowance", &["notes.md"]);
+
+    // First hide with --keep-plaintext leaves the tree and establishes the
+    // ciphertext; commit it so the git index classifies it as established.
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("first hide");
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["add", "docs/confidential.secret"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["commit", "-m", "add ciphertext"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    // Purge the machine-local allowance record, so the directory has no
+    // directory-specific allowance on this machine.
+    let repo_id =
+        derive_repo_id(&get_remote_push_url(&fixture.repo.path, "origin").unwrap()).unwrap();
+    let pin = TrustPinStore::read_pin(&fixture.key_store.path, &repo_id)
+        .unwrap()
+        .unwrap();
+    AllowanceStore::purge(&fixture.key_store.path, &repo_id, &pin, "owner@example.com").unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("a directory without directory-specific allowance must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnintendedEncryption as i32);
+
+    // Nothing changed: the tree and the established ciphertext survive.
+    assert!(fixture.repo.join("docs/confidential/notes.md").exists());
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_hide_directory_shred_failure_leaves_ciphertext_durable() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "hide-directory-shred-failure",
+        &["notes.md", "sub/config.yml"],
+    );
+
+    // Make the tree unremovable so shredding fails after the ciphertext
+    // write: removing a file needs write permission on its parent.
+    // Read and traverse still work, so packing succeeds.
+    let tree = fixture.repo.join("docs/confidential");
+    let mut perms = fs::metadata(&tree).unwrap().permissions();
+    perms.set_mode(0o500);
+    fs::set_permissions(&tree, perms).unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("shredding must fail on an unremovable tree");
+    let _ = err;
+
+    // Restore permissions so the fixture can clean up.
+    let mut perms = fs::metadata(&tree).unwrap().permissions();
+    perms.set_mode(0o700);
+    fs::set_permissions(&tree, perms).unwrap();
+
+    // The ciphertext is durably present and a valid age payload.
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists(), "ciphertext must survive a shred failure");
+    let ciphertext = fs::read(&secret).unwrap();
+    assert!(ciphertext.starts_with(b"age-encryption.org"));
+}
+
+#[test]
+fn test_rehide_directory_yields_byte_identical_decrypted_payload_but_fresh_ciphertext() {
+    let (fixture, _root, collab_identity) =
+        dir_hide_fixture("rehide-directory", &["notes.md", "sub/config.yml"]);
+
+    // First hide keeps the tree so it can be re-hidden.
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("first hide");
+    let first = fs::read(fixture.repo.join("docs/confidential.secret")).unwrap();
+
+    // Second hide (default) rewrites the ciphertext and shreds the tree.
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("second hide");
+    let second = fs::read(fixture.repo.join("docs/confidential.secret")).unwrap();
+
+    // Unchanged trees produce byte-identical decrypted archive payloads...
+    let payload_a = decrypt_with_x25519_private_key(&first, &collab_identity).unwrap();
+    let payload_b = decrypt_with_x25519_private_key(&second, &collab_identity).unwrap();
+    assert_eq!(
+        payload_a, payload_b,
+        "decrypted payloads must be byte-identical"
+    );
+    // ...while age ciphertext bytes differ because encryption uses fresh
+    // randomness.
+    assert_ne!(
+        first, second,
+        "fresh randomness must change the ciphertext bytes"
+    );
+
+    let archive = parse_directory_archive(&payload_b).unwrap();
+    assert_eq!(
+        archive_file_paths(&archive),
+        vec!["notes.md".to_string(), "sub/config.yml".to_string()]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Directory reveal: staged extraction and destination guards
+// ---------------------------------------------------------------------------
+
+/// Recursively collects staging-directory remnants beneath `root`.
+fn staging_remnants_under(root: &Path) -> Vec<PathBuf> {
+    let mut remnants = Vec::new();
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.contains(".veil-staging-"))
+                {
+                    remnants.push(path.clone());
+                }
+                remnants.extend(staging_remnants_under(&path));
+            }
+        }
+    }
+    remnants
+}
+
+/// A raw test tar entry: name bytes, type flag, declared size, data, mode.
+type TarEntry = (Vec<u8>, u8, usize, Vec<u8>, u32);
+
+/// A raw tar entry without an explicit mode (mode defaults to 0644/0755).
+type RawTarEntry = (Vec<u8>, u8, usize, Vec<u8>);
+
+/// Builds a raw ustar stream (correct checksums, two terminator blocks).
+fn build_tar_with_modes(entries: &[TarEntry]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, kind, size, data, mode) in entries {
+        let mut header = [0u8; 512];
+        assert!(name.len() <= 124, "test tar name too long");
+        header[..name.len()].copy_from_slice(name);
+        let mode = format!("{:07o}\0", mode);
+        let size_field = format!("{:011o}\0", size);
+        header[100..108].copy_from_slice(mode.as_bytes());
+        header[124..136].copy_from_slice(size_field.as_bytes());
+        header[148..156].fill(b' ');
+        header[156] = *kind;
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let sum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
+        let checksum = format!("{:06o}\0 ", sum);
+        header[148..156].copy_from_slice(checksum.as_bytes());
+        out.extend_from_slice(&header);
+        out.extend_from_slice(data);
+        let padding = (512 - size % 512) % 512;
+        out.resize(out.len() + padding, 0);
+    }
+    out.extend_from_slice(&[0u8; 1024]);
+    out
+}
+
+fn tar_file_entry(name: &str, data: &[u8]) -> (Vec<u8>, u8, usize, Vec<u8>) {
+    (name.as_bytes().to_vec(), b'0', data.len(), data.to_vec())
+}
+
+/// Replaces the sibling ciphertext of `docs/confidential` with one that
+/// decrypts to the given raw tar bytes (gzipped, then age-encrypted to the
+/// given recipient, the principal the test reveals as).
+fn plant_archive_secret(fixture: &TestRepo, recipient: &str, entries: &[RawTarEntry]) {
+    let with_modes: Vec<TarEntry> = entries
+        .iter()
+        .map(|(name, kind, size, data)| {
+            let mode = if *kind == b'5' { 0o755 } else { 0o644 };
+            (name.clone(), *kind, *size, data.clone(), mode)
+        })
+        .collect();
+    let tar = build_tar_with_modes(&with_modes);
+    let mut encoder = flate2::GzBuilder::new().write(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, &tar).unwrap();
+    let gzipped = encoder.finish().unwrap();
+
+    let keys = vec![parse_x25519_public_key(recipient).unwrap()];
+    let ciphertext = encrypt_to_x25519_public_keys(&gzipped, &keys).unwrap();
+    fs::write(fixture.repo.join("docs/confidential.secret"), ciphertext).unwrap();
+}
+
+#[test]
+fn test_reveal_directory_roundtrip_restores_exact_files_modes_and_empty_dirs() {
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "reveal-directory-roundtrip",
+        &["notes.md", "sub/config.yml", "sub/deep/leaf.txt", "run.sh"],
+    );
+    // An empty directory must survive hide and be restored by reveal.
+    fs::create_dir_all(fixture.repo.join("docs/confidential/sub/empty")).unwrap();
+    #[cfg(unix)]
+    {
+        let status = std::process::Command::new("chmod")
+            .arg("+x")
+            .arg(fixture.repo.join("docs/confidential/run.sh"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists());
+    assert!(!fixture.repo.join("docs/confidential").exists());
+
+    cmd_reveal(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("reveal directory");
+
+    let tree = fixture.repo.join("docs/confidential");
+    assert_eq!(
+        fs::read(tree.join("notes.md")).unwrap(),
+        b"notes.md\n",
+        "exact file content must be restored"
+    );
+    assert_eq!(
+        fs::read(tree.join("sub/config.yml")).unwrap(),
+        b"sub/config.yml\n"
+    );
+    assert_eq!(
+        fs::read(tree.join("sub/deep/leaf.txt")).unwrap(),
+        b"sub/deep/leaf.txt\n"
+    );
+    assert_eq!(fs::read(tree.join("run.sh")).unwrap(), b"run.sh\n");
+    assert!(
+        tree.join("sub/empty").is_dir(),
+        "an empty directory must be restored"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            fs::metadata(tree.join("notes.md")).unwrap().mode() & 0o777,
+            0o644,
+            "mode must be normalized to 0644"
+        );
+        assert_eq!(
+            fs::metadata(tree.join("run.sh")).unwrap().mode() & 0o777,
+            0o755,
+            "executable files must restore as 0755"
+        );
+        assert_eq!(
+            fs::metadata(tree.join("sub")).unwrap().mode() & 0o777,
+            0o755,
+            "directories must restore as 0755"
+        );
+    }
+
+    assert!(
+        secret.exists(),
+        "reveal must preserve the ciphertext beside the restored tree"
+    );
+    assert!(
+        staging_remnants_under(&fixture.repo.path).is_empty(),
+        "no staging directory may remain after reveal"
+    );
+}
+
+#[test]
+fn test_reveal_directory_refuses_existing_destination_untouched() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("reveal-directory-existing-dest", &["notes.md"]);
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+
+    let destination = fixture.repo.join("docs/confidential");
+    fs::create_dir_all(&destination).unwrap();
+    fs::write(destination.join("marker"), b"keep").unwrap();
+
+    let err = cmd_reveal(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("an existing destination must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    assert_eq!(
+        fs::read(destination.join("marker")).unwrap(),
+        b"keep",
+        "the existing destination must be untouched"
+    );
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+    assert!(
+        staging_remnants_under(&fixture.repo.path).is_empty(),
+        "no staging directory may remain after the refusal"
+    );
+}
+
+#[test]
+fn test_reveal_directory_refuses_git_tracked_root_or_inner_path_with_43() {
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "reveal-directory-git-tracked",
+        &["notes.md", "sub/config.yml"],
+    );
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+
+    // A repository writer commits a file at an archived inner path (the
+    // directory root is gitignored, so this is the forced path). Staging
+    // the file in the index is enough for `git ls-files` to report it, and
+    // the worktree copy is removed again so the reveal destination is
+    // absent, exactly the attacker-nominated state.
+    let inner = fixture.repo.join("docs/confidential/notes.md");
+    fs::create_dir_all(inner.parent().unwrap()).unwrap();
+    fs::write(&inner, b"committed source\n").unwrap();
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["add", "-f", "docs/confidential/notes.md"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fs::remove_dir_all(fixture.repo.join("docs/confidential")).unwrap();
+
+    let err = cmd_reveal(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("a git-tracked destination path must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::PlaintextTracked as i32);
+
+    assert!(!fixture.repo.join("docs/confidential").exists());
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+    assert!(
+        staging_remnants_under(&fixture.repo.path).is_empty(),
+        "no staging directory may remain after the refusal"
+    );
+}
+
+#[test]
+fn test_reveal_directory_malformed_traversal_link_and_special_archives_change_nothing() {
+    let cases: Vec<(&str, Vec<RawTarEntry>, u8)> = vec![
+        (
+            "symlink entry",
+            vec![(b"link".to_vec(), b'2', 0, Vec::new())],
+            74,
+        ),
+        (
+            "hard link entry",
+            vec![(b"link".to_vec(), b'1', 0, Vec::new())],
+            74,
+        ),
+        (
+            "char device entry",
+            vec![(b"dev".to_vec(), b'3', 0, Vec::new())],
+            74,
+        ),
+        (
+            "block device entry",
+            vec![(b"dev".to_vec(), b'4', 0, Vec::new())],
+            74,
+        ),
+        (
+            "fifo entry",
+            vec![(b"fifo".to_vec(), b'6', 0, Vec::new())],
+            74,
+        ),
+        (
+            "traversal name",
+            vec![tar_file_entry("../escape", b"x")],
+            71,
+        ),
+        (
+            "absolute name",
+            vec![tar_file_entry("/etc/passwd", b"x")],
+            71,
+        ),
+        (
+            "duplicate names",
+            vec![tar_file_entry("a", b"one"), tar_file_entry("a", b"two")],
+            74,
+        ),
+    ];
+
+    for (label, entries, expected) in cases {
+        let (fixture, _root, collab_identity) =
+            dir_hide_fixture("reveal-directory-bad-archive", &["notes.md"]);
+        let recipient = x25519_public_key_encoding(&collab_identity);
+        cmd_hide(
+            &fixture.repo.path,
+            "origin",
+            &fixture.key_store.path,
+            false,
+            vec!["docs/confidential".to_string()],
+        )
+        .expect("hide directory");
+        plant_archive_secret(&fixture, &recipient, &entries);
+
+        let err = cmd_reveal(
+            &fixture.repo.path,
+            "alice@example.com",
+            "origin",
+            &fixture.key_store.path,
+            vec!["docs/confidential".to_string()],
+        )
+        .expect_err(label);
+        assert_eq!(
+            exit_code_of(&err),
+            i32::from(expected),
+            "case `{label}`: unexpected exit for {err:#}"
+        );
+
+        assert!(
+            !fixture.repo.join("docs/confidential").exists(),
+            "case `{label}`: the destination must stay absent"
+        );
+        assert!(
+            fixture.repo.join("docs/confidential.secret").exists(),
+            "case `{label}`: the ciphertext must survive"
+        );
+        assert!(
+            staging_remnants_under(&fixture.repo.path).is_empty(),
+            "case `{label}`: no staging directory may remain"
+        );
+    }
+}
+
+#[test]
+fn test_reveal_directory_staging_failure_leaves_destination_absent_and_no_debris() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("reveal-directory-staging-failure", &["notes.md"]);
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists());
+
+    // Replace the destination's parent with a regular file: the staging
+    // publisher refuses a non-directory parent before any write. The
+    // sibling ciphertext lives beneath this parent, so this deliberate
+    // environment corruption removes it too; the reveal must still leave
+    // the destination absent with no staging debris.
+    let docs = fixture.repo.join("docs");
+    fs::remove_dir_all(&docs).unwrap();
+    fs::write(&docs, b"plain parent").unwrap();
+
+    let err = cmd_reveal(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("a non-directory destination parent must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    assert!(!fixture.repo.join("docs/confidential").exists());
+    assert_eq!(fs::read(&docs).unwrap(), b"plain parent");
+    assert!(
+        staging_remnants_under(&fixture.repo.path).is_empty(),
+        "no staging directory may remain after the failure"
+    );
+}
+
+#[test]
+fn test_reveal_mixed_set_is_all_or_nothing_when_directory_archive_is_invalid() {
+    let fixture = TestRepo::new("reveal-mixed-all-or-nothing");
+    let (collab_identity, _) = fixture.add_collaborator("alice@example.com");
+    fixture.import_identity(&collab_identity, "alice.age");
+    fixture.add_file(".env", b"API_KEY=hunter2\n");
+    create_dir_tree(&fixture, "docs/confidential", &["notes.md"]);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("add-file directory");
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec![".env".to_string(), "docs/confidential".to_string()],
+    )
+    .expect("hide both");
+
+    // Corrupt the directory archive: a symlink entry makes the archive
+    // invalid (exit 74) while the file ciphertext stays valid.
+    let recipient = x25519_public_key_encoding(&collab_identity);
+    plant_archive_secret(
+        &fixture,
+        &recipient,
+        &[(b"link".to_vec(), b'2', 0, Vec::new())],
+    );
+
+    let err = cmd_reveal(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        vec![".env".to_string(), "docs/confidential".to_string()],
+    )
+    .expect_err("the invalid directory archive must refuse the whole set");
+    assert_eq!(exit_code_of(&err), ExitCode::InvalidDirectoryArchive as i32);
+
+    assert!(
+        !fixture.repo.join(".env").exists(),
+        "no file may be revealed when any member of the set fails"
+    );
+    assert!(!fixture.repo.join("docs/confidential").exists());
+    assert!(fixture.repo.join(".env.secret").exists());
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+}
+
+// ---------------------------------------------------------------------------
+// Directory export-archive: exact decrypted bytes to a new path
+// ---------------------------------------------------------------------------
+
+/// Hides the fixture's tracked directory (default shredding) and returns
+/// the sibling ciphertext path and the decrypted archive payload.
+fn hide_directory_fixture(
+    fixture: &TestRepo,
+    collab_identity: &age::x25519::Identity,
+) -> (PathBuf, Vec<u8>) {
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists());
+    let ciphertext = fs::read(&secret).unwrap();
+    let decrypted = decrypt_with_x25519_private_key(&ciphertext, collab_identity).unwrap();
+    (secret, decrypted)
+}
+
+#[test]
+fn test_export_archive_writes_exact_decrypted_bytes_without_materialising_tree() {
+    let (fixture, _root, collab_identity) = dir_hide_fixture(
+        "export-archive-exact",
+        &["notes.md", "sub/config.yml", "sub/deep/leaf.txt"],
+    );
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists());
+    let ciphertext = fs::read(&secret).unwrap();
+    let decrypted = decrypt_with_x25519_private_key(&ciphertext, &collab_identity).unwrap();
+    assert!(parse_directory_archive(&decrypted).is_ok());
+
+    let out_dir = TempDir::new("export-archive-out");
+    let out = out_dir.path.join("confidential.tar.gz");
+
+    cmd_export_archive(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        "docs/confidential",
+        &out,
+    )
+    .expect("export-archive");
+
+    let exported = fs::read(&out).unwrap();
+    assert_eq!(
+        exported, decrypted,
+        "exported bytes must equal the decrypted payload byte-for-byte"
+    );
+    assert!(
+        parse_directory_archive(&exported).is_ok(),
+        "the exported bytes must be a valid directory archive"
+    );
+
+    // No directory is materialised and the ciphertext stays in place.
+    assert!(!fixture.repo.join("docs/confidential").exists());
+    assert!(secret.exists());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(
+            fs::metadata(&out).unwrap().mode() & 0o777,
+            0o600,
+            "the exported file must be mode 0600"
+        );
+    }
+}
+
+#[test]
+fn test_export_archive_refuses_existing_output_and_final_symlink() {
+    let (fixture, _root, collab_identity) =
+        dir_hide_fixture("export-archive-existing", &["notes.md"]);
+    let (_secret, _decrypted) = hide_directory_fixture(&fixture, &collab_identity);
+
+    let out_dir = TempDir::new("export-archive-existing-out");
+    let out = out_dir.path.join("out.tar.gz");
+    fs::write(&out, b"occupied").unwrap();
+
+    let err = cmd_export_archive(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        "docs/confidential",
+        &out,
+    )
+    .expect_err("an existing output must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+    assert_eq!(
+        fs::read(&out).unwrap(),
+        b"occupied",
+        "the existing output must stay untouched"
+    );
+
+    #[cfg(unix)]
+    {
+        let target = out_dir.path.join("target.bin");
+        fs::write(&target, b"target").unwrap();
+        let link = out_dir.path.join("link.bin");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = cmd_export_archive(
+            &fixture.repo.path,
+            "alice@example.com",
+            "origin",
+            &fixture.key_store.path,
+            "docs/confidential",
+            &link,
+        )
+        .expect_err("a symlink destination must refuse");
+        assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the symlink must stay in place"
+        );
+    }
+}
+
+#[test]
+fn test_export_archive_refuses_missing_parent() {
+    let (fixture, _root, collab_identity) =
+        dir_hide_fixture("export-archive-missing-parent", &["notes.md"]);
+    let (_secret, _decrypted) = hide_directory_fixture(&fixture, &collab_identity);
+
+    let out_dir = TempDir::new("export-archive-missing-parent-out");
+    let out = out_dir.path.join("absent").join("out.tar.gz");
+
+    let err = cmd_export_archive(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        "docs/confidential",
+        &out,
+    )
+    .expect_err("a missing output parent must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+    assert!(!out.exists());
+}
+
+#[test]
+fn test_export_archive_refuses_a_tracked_file_and_untracked_names() {
+    let fixture = TestRepo::new("export-archive-file-kind");
+    let (collab_identity, _) = fixture.add_collaborator("alice@example.com");
+    fixture.import_identity(&collab_identity, "alice.age");
+    fixture.add_file(".env", b"API_KEY=hunter2\n");
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec![".env".to_string()],
+    )
+    .expect("hide file");
+    let out_dir = TempDir::new("export-archive-file-kind-out");
+    let out = out_dir.path.join("out.tar.gz");
+
+    let err = cmd_export_archive(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        ".env",
+        &out,
+    )
+    .expect_err("a tracked file must refuse export-archive");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+    assert!(
+        format!("{err:#}").contains("file"),
+        "the refusal must name the kind: {err:#}"
+    );
+    assert!(!out.exists());
+
+    // An untracked name refuses with the same path-safety code.
+    let err = cmd_export_archive(
+        &fixture.repo.path,
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+        "not-tracked",
+        &out,
+    )
+    .expect_err("an untracked name must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+    assert!(!out.exists());
+}
+
+#[test]
+fn test_export_archive_warns_for_in_repo_unignored_output_and_is_silent_when_ignored() {
+    let (fixture, _root, collab_identity) =
+        dir_hide_fixture("export-archive-ignore-warn", &["notes.md"]);
+    hide_directory_fixture(&fixture, &collab_identity);
+
+    // Output inside the repository, not gitignored: warning on stderr with
+    // error code 41, exit 0, and ignore rules are not rewritten.
+    let unignored = run_cli(
+        &fixture,
+        &[
+            "export-archive",
+            "docs/confidential",
+            "dump.tar.gz",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(unignored.status.success());
+    let stderr = String::from_utf8_lossy(&unignored.stderr);
+    assert!(
+        stderr.contains("error code 41"),
+        "an unignored in-repo output must warn: {stderr}"
+    );
+    assert!(fixture.repo.join("dump.tar.gz").exists());
+    let gitignore = fs::read_to_string(fixture.repo.join(".gitignore")).unwrap();
+    assert!(
+        !gitignore.contains("dump.tar.gz"),
+        "export-archive must never rewrite ignore rules: {gitignore}"
+    );
+
+    // Once the output name is gitignored, the same export is silent.
+    fs::remove_file(fixture.repo.join("dump.tar.gz")).unwrap();
+    fs::write(
+        fixture.repo.join(".gitignore"),
+        format!("{gitignore}dump.tar.gz\n"),
+    )
+    .unwrap();
+    let ignored = run_cli(
+        &fixture,
+        &[
+            "export-archive",
+            "docs/confidential",
+            "dump.tar.gz",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(ignored.status.success());
+    assert!(
+        String::from_utf8_lossy(&ignored.stderr).is_empty(),
+        "a gitignored output must not warn: {}",
+        String::from_utf8_lossy(&ignored.stderr)
+    );
+    assert!(fixture.repo.join("dump.tar.gz").exists());
+}
+
+// ---------------------------------------------------------------------------
+// Directory changes: deterministic archive comparison and inner-path reports
+// ---------------------------------------------------------------------------
+
+fn hide_directory_keeping_plaintext(fixture: &TestRepo) {
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory while retaining plaintext");
+}
+
+#[test]
+fn test_changes_directory_unchanged_is_silent() {
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "changes-directory-unchanged",
+        &["notes.md", "sub/config.yml"],
+    );
+    hide_directory_keeping_plaintext(&fixture);
+
+    let output = run_cli(
+        &fixture,
+        &[
+            "changes",
+            "docs/confidential",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty(), "unchanged trees must be silent");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("0 files with changes"));
+}
+
+#[test]
+fn test_changes_directory_reports_inner_added_removed_and_changed_paths() {
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "changes-directory-paths",
+        &["keep.md", "remove.md", "sub/change.md"],
+    );
+    hide_directory_keeping_plaintext(&fixture);
+    fs::remove_file(fixture.repo.join("docs/confidential/remove.md")).unwrap();
+    fs::write(fixture.repo.join("docs/confidential/added.md"), b"new\n").unwrap();
+    fs::write(
+        fixture.repo.join("docs/confidential/sub/change.md"),
+        b"edited\n",
+    )
+    .unwrap();
+
+    let changed = cmd_changes(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("changes");
+    assert_eq!(
+        changed,
+        vec![
+            PathBuf::from("docs/confidential/added.md"),
+            PathBuf::from("docs/confidential/remove.md"),
+            PathBuf::from("docs/confidential/sub/change.md"),
+        ]
+    );
+
+    let output = run_cli(
+        &fixture,
+        &[
+            "changes",
+            "docs/confidential",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("added: docs/confidential/added.md"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("removed: docs/confidential/remove.md"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("changed: docs/confidential/sub/change.md"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("keep.md"),
+        "unchanged paths stay silent: {stdout}"
+    );
+}
+
+#[test]
+fn test_changes_directory_binary_inner_file_does_not_dump_contents() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("changes-directory-binary", &["payload.bin"]);
+    fs::write(
+        fixture.repo.join("docs/confidential/payload.bin"),
+        b"old\0payload",
+    )
+    .unwrap();
+    hide_directory_keeping_plaintext(&fixture);
+    fs::write(
+        fixture.repo.join("docs/confidential/payload.bin"),
+        b"new\0payload-secret-bytes",
+    )
+    .unwrap();
+
+    let output = run_cli(
+        &fixture,
+        &[
+            "changes",
+            "docs/confidential",
+            "--email",
+            "alice@example.com",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("changed: docs/confidential/payload.bin"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("payload-secret-bytes"),
+        "binary content must not be dumped: {stdout}"
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("1 files with changes"));
+}
+
+#[test]
+fn test_changes_directory_hidden_plaintext_is_skipped_as_absent() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("changes-directory-hidden", &["notes.md"]);
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+    assert!(!fixture.repo.join("docs/confidential").exists());
+
+    let output = run_cli(&fixture, &["changes", "--email", "alice@example.com"]);
+    assert!(
+        output.status.success(),
+        "changes failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "absent plaintext has no diff data"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("not present on disk because it is hidden: docs/confidential"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("0 files with changes"), "{stderr}");
+}
+
+#[test]
+fn test_cat_refuses_a_tracked_directory() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("cat-directory-file-only", &["notes.md"]);
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+
+    let err = cmd_cat(
+        &fixture.repo.path,
+        "docs/confidential",
+        "alice@example.com",
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect_err("cat must refuse a tracked directory");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+    assert!(
+        format!("{err:#}").contains("file-only"),
+        "the refusal must say cat is file-only: {err:#}"
+    );
+    assert!(
+        format!("{err:#}").contains("export-archive"),
+        "the refusal must direct the operator to export-archive: {err:#}"
     );
 }

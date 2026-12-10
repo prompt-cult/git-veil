@@ -6,7 +6,9 @@ use std::path::Path;
 use crate::commands::hide::{encrypted_path_for, ensure_ciphertext_beside_plaintext};
 use crate::exit_codes::{coded, ExitCode};
 use crate::key_discovery::discover_x25519_private_key;
-use crate::tracked_files::{ensure_regular_file, resolve_repo_relative_input, PathResolveMode};
+use crate::tracked_files::{
+    ensure_regular_file, resolve_repo_relative_input, PathResolveMode, TrackedKind,
+};
 use crate::{decrypt_with_x25519_private_key, verify_keyring_against_trust, TrackedFiles};
 
 /// Decrypts a single tracked file to stdout without touching disk state.
@@ -52,8 +54,20 @@ pub fn cmd_cat(
         "cat",
     )?;
 
-    if !tracked.files.contains(&relative) {
-        anyhow::bail!("file not tracked: {}. Add it before reading it", file);
+    // The tracked path must be a file. cat is file-only: a tracked
+    // directory is refused (its ciphertext is an archive, not a plaintext
+    // stream); use export-archive or reveal instead.
+    let kind = tracked
+        .kind_of(&relative)
+        .ok_or_else(|| anyhow::anyhow!("file not tracked: {}. Add it before reading it", file))?;
+    if kind == TrackedKind::Directory {
+        return Err(coded(
+            ExitCode::UnsafePath,
+            format!(
+                "cat is file-only: {} is a tracked directory. Use git-veil export-archive to write the decrypted archive, or git-veil reveal to materialise the tree. Error code 71.",
+                relative.display()
+            ),
+        ));
     }
 
     // Lstat gate. Refuse if the tracked path is a committed symlink or not

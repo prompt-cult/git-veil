@@ -1,6 +1,6 @@
 [package]
 name = "git-veil"
-version = "0.20.6"
+version = "0.21.0"
 edition = "2021"
 authors = ["git-veil contributors"]
 description = "Store encrypted secrets in a git repository using age encryption"
@@ -17,6 +17,11 @@ exclude = [".tmp/*", ".idea/*"]
 [dependencies]
 # age encryption (age-encryption.org/v1 spec)
 age = { version = "0.12", features = ["armor"] }
+
+# gzip framing + raw DEFLATE for deterministic directory archives
+# (src/directory_archive.rs). The tar container itself is written in-house
+# so every header byte is fixed; flate2 is the only archive dependency.
+flate2 = "1"
 
 # Ed25519 signing (RFC 8032)
 ed25519-dalek = { version = "3", features = ["rand_core"] }

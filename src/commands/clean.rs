@@ -25,20 +25,20 @@ pub fn cmd_clean(repo_root: &Path, yes: bool) -> Result<()> {
     // beside the tracked paths, possibly the only remaining copy.
     let tracked = TrackedFiles::load(&git_veil_dir.join("tracked.json"))?;
     let mut ciphertext_paths = Vec::new();
-    for file in &tracked.files {
+    for file in tracked.paths() {
         let encrypted_path = encrypted_path_for(repo_root, file);
         if encrypted_path.exists() {
             ciphertext_paths.push(encrypted_path);
         }
     }
 
-    if (!tracked.files.is_empty() || !ciphertext_paths.is_empty()) && !yes {
+    if (!tracked.is_empty() || !ciphertext_paths.is_empty()) && !yes {
         let mut message = String::from(
             "Refusing to clean: this would destroy git-veil state holding secret material.\n",
         );
         message.push_str(&format!(
             "Tracked files whose manifest entries would be destroyed: {}\n",
-            tracked.files.len()
+            tracked.len()
         ));
         if ciphertext_paths.is_empty() {
             message.push_str(

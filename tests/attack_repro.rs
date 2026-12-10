@@ -157,8 +157,7 @@ impl Fixture {
     fn tracked_names(&self) -> Vec<String> {
         TrackedFiles::load(&self.repo.path.join(".git-veil/tracked.json"))
             .unwrap()
-            .files
-            .iter()
+            .paths()
             .map(|p| p.to_string_lossy().to_string())
             .collect()
     }
@@ -670,8 +669,7 @@ fn fix_remove_deletes_ciphertext_by_default() {
     assert!(
         !TrackedFiles::load(&f.repo.join(".git-veil/tracked.json"))
             .unwrap()
-            .files
-            .contains(&"api.key".into()),
+            .contains(Path::new("api.key")),
         "remove must untrack the file"
     );
 }

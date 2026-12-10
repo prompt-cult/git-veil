@@ -29,6 +29,10 @@ neither the plaintext nor its .secret ciphertext is modified. The keyring
 signature is verified against the pinned trusted key first, and the file
 must be tracked with its ciphertext present beside it.
 
+cat is file\-only: a tracked directory is refused. Use export\-archive to
+write the decrypted directory archive to a path, or reveal to materialise
+the tree.
+
 EXAMPLES
   $ git\-veil cat .env
   $ git\-veil cat .env \-\-email alice@example.com

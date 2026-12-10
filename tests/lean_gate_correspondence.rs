@@ -4,18 +4,40 @@
 //! Requires the Lean toolchain pinned in formal/lean-toolchain.
 
 #[path = "../src/gates.rs"]
+#[allow(dead_code)]
 mod gates;
 
 use gates::{FreshnessCell, FreshnessVerdict, Rel3, RotateCell, SecurityCell};
 use std::collections::BTreeMap;
+use std::fs;
 use std::process::Command;
 
 fn bit(value: bool) -> u8 {
     u8::from(value)
 }
 
+/// Serializes the two Lean correspondence tests: both build the same
+/// formal project, so they take an exclusive flock on a lock file in
+/// target/ while running Lake.
+fn lock_lean_build() -> fs::File {
+    use std::os::unix::io::AsRawFd;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    fs::create_dir_all(&dir).expect("create target directory for the Lean lock");
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(".lean-build.lock"))
+        .expect("open the Lean build lock");
+    unsafe {
+        libc::flock(lock.as_raw_fd(), libc::LOCK_EX);
+    }
+    lock
+}
+
 #[test]
 fn every_gate_result_matches_lean() {
+    let _lock = lock_lean_build();
     let formal = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("formal");
     let build = Command::new("lake")
         .arg("build")

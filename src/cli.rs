@@ -415,13 +415,18 @@ EXAMPLES
         key_store: Option<PathBuf>,
     },
 
-    /// Track files for encryption
+    /// Track files and directories for encryption
     #[command(alias = "add")]
     #[command(after_long_help = "\
-Tracks files for encryption in .git-veil/tracked.json (stored
-repo-relative). Nothing is encrypted yet - hide does that. Files must
-exist, and a symlink must resolve inside the repository, so hide can
+Tracks files and directories for encryption in .git-veil/tracked.json
+(stored repo-relative). Nothing is encrypted yet - hide does that. Files
+must exist, and a symlink must resolve inside the repository, so hide can
 never be tricked into reading or deleting a file outside the repo.
+
+A directory is tracked as one entry and one sibling <directory>.secret
+ciphertext; inner filenames do not become separate manifest entries. The
+directory root, every existing ancestor, and the complete tree must be
+symlink-free and contain only regular files and directories.
 
 The manifest nomination is also your standing instruction, so each added
 path is recorded in the machine-local allowance store in your key store:
@@ -453,21 +458,24 @@ EXAMPLES
         remote: String,
     },
 
-    /// Allow files for encryption on this machine
+    /// Allow files and directories for encryption on this machine
     #[command(after_long_help = "\
-Records paths in the machine-local allowance store in your key store:
-this repository, anchored by the trust pin, and this git user, have
-allowed these paths for encryption. tracked.json is committed and
-unsigned, so any repo writer can nominate a path in it; hide refuses to
-first-encrypt a tracked path that was never allowed on this machine
-(exit code 72). Once recorded, an allowance survives manifest changes
-and never needs re-recording. remove-key purges the allowance record
-of a removed principal.
+Records paths (files or directories) in the machine-local allowance store
+in your key store: this repository, anchored by the trust pin, and this
+git user, have allowed these paths for encryption. tracked.json is
+committed and unsigned, so any repo writer can nominate a path in it;
+hide refuses to first-encrypt a tracked path that was never allowed on
+this machine (exit code 72). Once recorded, an allowance survives
+manifest changes and never needs re-recording. remove-key purges the
+allowance record of a removed principal.
 
-allow resolves paths exactly like add-file: the file must exist and resolve
-inside the repository. add-file records the allowance too, so allow is only
-needed for a path someone else nominated, or to allow a path under a
-principal the manifest nomination did not run for.
+allow resolves paths exactly like add-file: the file or directory must
+exist and resolve inside the repository, and a directory root, ancestor,
+or inner symlink is refused. A directory is allowed as one path: consent
+covers the directory path, not its inner files. add-file records the
+allowance too, so allow is only needed for a path someone else nominated,
+or to allow a path under a principal the manifest nomination did not run
+for.
 
 allow reads your principal from git config user.email and requires an
 established trust pin (git-veil trust) on this machine.
@@ -526,10 +534,11 @@ EXAMPLES
 ")]
     List,
 
-    /// Encrypt named tracked files to the keyring
+    /// Encrypt named tracked files and directories to the keyring
     #[command(after_long_help = "\
-Encrypts each named tracked file to every key in the keyring and leaves
-<name>.secret beside where the plaintext was (notes -> notes.secret).
+Encrypts each named tracked file or directory to every key in the keyring
+and leaves <name>.secret beside where the plaintext was (notes ->
+notes.secret, docs/confidential -> docs/confidential.secret).
 You gitignore the PLAINTEXT filenames and commit the .secret files:
 a fresh clone carrying only ciphertext stays decryptable by every
 keyring member via reveal.
@@ -575,6 +584,23 @@ name refuses (error code 71). The allowance check (error code 72) then
 applies to the named files only, and names only the offenders among
 them. You name the file, the gate checks that file.
 
+A tracked directory hides as one secret: its tree is packed into a
+deterministic tar.gz archive (sorted entries, zero mtime/uid/gid, empty
+owner names, normalized modes, fixed gzip header) and encrypted as one
+<directory>.secret. Packing refuses symlinks, hard links, non-regular
+files, more than 100,000 entries, or more than 256 MiB of uncompressed
+content, all before any ciphertext is written. A directory is stricter
+than a file on the allowance gate: every scoped hide of an on-disk
+directory requires directory-specific allowance even when its ciphertext
+is already committed, so a manifest kind flip cannot turn file consent
+into directory exfiltration. Unchanged trees yield byte-identical
+decrypted archive payloads; age ciphertext bytes still differ because
+encryption uses fresh randomness. By default hide then shreds exactly the
+packed file set and removes the empty directories; files that appeared
+after packing are never deleted, and an unexplained remainder fails the
+command rather than silently claiming the tree is gone.
+--keep-plaintext and GIT_VEIL_KEEP_PLAINTEXT=1 keep the whole tree.
+
 The whole-manifest re-encrypt is the ring-change pass, and it is a
 separate command: git-veil rotate.
 
@@ -584,6 +610,7 @@ EXAMPLES
   $ GIT_VEIL_KEEP_PLAINTEXT=1 git-veil hide .env
   $ git-veil hide .env --git-remote upstream
   $ git-veil hide .env config.yml    # encrypt exactly the named files
+  $ git-veil hide docs/confidential    # pack the directory tree into one .secret
   $ echo .env >> .gitignore    # ignore plaintext names; commit the .secret files
 ")]
     Hide {
@@ -650,10 +677,19 @@ verified against the pinned trusted key before any decryption. Your
 principal comes from git config user.email or --email; a missing private
 key exits with code 21 and the create-and-back-up recipe.
 
-reveal covers exactly the named files: each must already be tracked -
+reveal covers exactly the named paths: each must already be tracked -
 an unknown or untracked name refuses (error code 71). Reveal is never
 gated by the encryption allowance: decryption needs only keyring
 membership, so a named path is revealed without any allow step.
+
+A tracked directory reveals as one staged tree: the archive is decrypted
+and fully validated in memory before any write, then extracted into a
+fresh sibling staging directory and published with one same-volume
+rename. The destination must not already exist (exit 71), and neither
+the destination root nor any archived file path may be tracked in git
+(exit 43). Malformed archives exit 74; resource limits exit 70. Any
+validation, decryption, or staging failure leaves the destination
+untouched and removes staging debris.
 
 reveal is the inverse of hide; cat prints one
 file without touching disk state.
@@ -669,6 +705,7 @@ EXAMPLES
   $ git-veil reveal .env    # restore only .env, leave every other file hidden
   $ git-veil reveal .env --email alice@example.com
   $ git-veil reveal .env config.yml    # restore exactly the named files
+  $ git-veil reveal docs/confidential  # restore a tracked directory tree
 ")]
     Reveal {
         /// Your email address
@@ -692,6 +729,10 @@ neither the plaintext nor its .secret ciphertext is modified. The keyring
 signature is verified against the pinned trusted key first, and the file
 must be tracked with its ciphertext present beside it.
 
+cat is file-only: a tracked directory is refused. Use export-archive to
+write the decrypted directory archive to a path, or reveal to materialise
+the tree.
+
 EXAMPLES
   $ git-veil cat .env
   $ git-veil cat .env --email alice@example.com
@@ -710,20 +751,60 @@ EXAMPLES
         key_store: Option<PathBuf>,
     },
 
+    /// Write the exact decrypted tar.gz archive of a tracked directory to a new path
+    #[command(name = "export-archive")]
+    #[command(after_long_help = "\
+Decrypts a tracked directory ciphertext and writes the exact decrypted
+tar.gz archive bytes to a new path, without unpacking or repacking. This
+is the inspection form of reveal: the archive stays one file, the tree is
+never materialised, and nothing is rewritten. The keyring signature is
+verified against the pinned trusted key first, and the named path must be
+tracked with the directory kind (a tracked file is refused - use cat).
+
+The output path may be outside the repository. Its parent must already
+exist, and the destination must not exist and must not be a symlink. On
+Unix the new file is created mode 0600 and is never overwritten. If the
+output lands inside the repository and is not git-ignored, the command
+warns with error code 41 but never rewrites ignore rules; the exit stays
+0.
+
+EXAMPLES
+  $ git-veil export-archive docs/confidential \"$HOME/inspection/confidential.tar.gz\"
+  $ git-veil export-archive docs/confidential out.tar.gz --email alice@example.com
+")]
+    ExportArchive {
+        /// Tracked directory whose decrypted archive to export
+        directory: String,
+        /// Destination path for the exact decrypted archive bytes
+        output: PathBuf,
+        /// Your email address
+        #[arg(long)]
+        email: Option<String>,
+        /// Git remote name
+        #[arg(long = "git-remote", default_value = "origin")]
+        remote: String,
+        /// Key store directory (default: $GIT_VEIL_HOME or $HOME/.git-veil)
+        #[arg(long = "git-veil-home")]
+        key_store: Option<PathBuf>,
+    },
+
     /// Report where plaintext differs from the last hidden version
     #[command(after_long_help = "\
 Reports where the on-disk plaintext differs from the last hidden version:
 each tracked file's .secret ciphertext is decrypted and compared with the
-plaintext beside it. Differences are data, not errors. Files with no
-ciphertext, or no plaintext on disk, are skipped with a note and are not
-counted as changed.
+plaintext beside it. A tracked directory is packed with the same deterministic
+archive writer used by hide, and its inner added, removed, and changed paths
+are reported. Differences are data, not errors. Paths with no ciphertext, or
+no plaintext on disk, are skipped with a note and are not counted as changed.
+Directory packing enforces the 100,000-entry and 256 MiB content limits.
 
 EXAMPLES
-  $ git-veil changes                # check every tracked file
+  $ git-veil changes                # check every tracked path
   $ git-veil changes .env           # check one file
+  $ git-veil changes docs/confidential
 ")]
     Changes {
-        /// File(s) to check (default: all tracked files)
+        /// File(s) or directories to check (default: all tracked paths)
         files: Vec<String>,
         /// Your email address
         #[arg(long)]

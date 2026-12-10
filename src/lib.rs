@@ -4,13 +4,20 @@
 
 mod age_crypto;
 mod allowance;
+mod archive_valid;
 pub mod cli;
 mod codeowners;
 mod commands;
+mod directory_archive;
 mod exit_codes;
 mod fingerprint;
 mod fs_atomic;
 mod gates;
+/// Generated RFC 8927 JTD validators (`src/jtd_gen.rs`, from schemas/ via
+/// scripts/gen-jtd.sh). Loop-only locals and the fn-level snake-case
+/// names are generator artifacts, not lint targets.
+#[allow(unused_variables, non_snake_case, clippy::unnecessary_map_or)]
+mod jtd_gen;
 mod key_discovery;
 mod keyring;
 mod permissions;
@@ -42,6 +49,7 @@ pub use commands::cat::cmd_cat;
 pub use commands::changes::cmd_changes;
 pub use commands::clean::cmd_clean;
 pub use commands::export::{cmd_export, export_public_key};
+pub use commands::export_archive::cmd_export_archive;
 pub use commands::export_pin::{cmd_export_pin, cmd_export_pin_with_tips};
 pub use commands::fingerprint::cmd_fingerprint;
 pub use commands::forget::cmd_forget;
@@ -58,6 +66,12 @@ pub use commands::rotate::cmd_rotate;
 pub use commands::trust::{cmd_trust, cmd_trust_with_tips};
 pub use commands::verify_keys::{cmd_verify_keys, verify_keyring_against_trust};
 pub use commands::whoami::cmd_whoami;
+pub use directory_archive::{
+    extract_staged, pack_directory, pack_directory_with_files, parse_directory_archive,
+    remove_empty_directories, stage_archive, validate_tracked_directory,
+    verify_no_unpacked_remainder, walk_tracked_directory, Archive, ArchiveEntry, EntryKind,
+    MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES,
+};
 pub use exit_codes::{coded, exit_code_of, CodedError, ExitCode};
 pub use fingerprint::{fingerprint_for_public_key, is_16_hex_pin_shape, owner_key_fingerprint};
 pub use fs_atomic::{write_atomic, write_atomic_mode};
@@ -79,5 +93,7 @@ pub use signing::{
     generate_signing_keypair, keyring_content_digest, parse_signing_key, parse_verifying_key,
     sign_keyring_content, verify_keyring_signature,
 };
-pub use tracked_files::{get_git_config_email, validate_tracked_path, TrackedFiles};
+pub use tracked_files::{
+    get_git_config_email, validate_tracked_path, TrackedEntry, TrackedFiles, TrackedKind,
+};
 pub use trust_store::{RingPassStore, TrustPinStore, TrustStore};
