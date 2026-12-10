@@ -3,6 +3,7 @@
 //! exit codes, and extraction guarantees are specified in
 //! `docs/src/design.md` ("Tracked manifest and directory archives").
 
+use flate2::read::GzDecoder;
 use flate2::{Compression, GzBuilder};
 use git_veil::{
     exit_code_of, extract_staged, pack_directory, parse_directory_archive,
@@ -10,7 +11,7 @@ use git_veil::{
     MAX_ARCHIVE_ENTRIES,
 };
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 fn gzip(bytes: &[u8]) -> Vec<u8> {
@@ -228,6 +229,55 @@ fn pack_is_deterministic_across_creation_order_metadata_and_umask() {
     let packed_b = pack_directory(&tree_b).unwrap();
     assert_eq!(packed_a, packed_b, "trees must pack to identical bytes");
     assert_eq!(packed_a, pack_directory(&tree_a).unwrap());
+}
+
+#[test]
+fn nested_directory_entries_use_forward_slashes() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("tree");
+    fs::create_dir_all(tree.join("sub/deep")).unwrap();
+    fs::write(tree.join("sub").join("config.yml"), b"key: value").unwrap();
+    fs::write(tree.join("sub/deep").join("data.txt"), b"payload").unwrap();
+
+    let packed = pack_directory(&tree).unwrap();
+
+    // Check the wire format directly: PathBuf display uses native separators.
+    let mut tar = Vec::new();
+    GzDecoder::new(&packed[..]).read_to_end(&mut tar).unwrap();
+    let names: Vec<&str> = tar
+        .chunks_exact(512)
+        .filter(|header| &header[257..263] == b"ustar\0")
+        .map(|header| {
+            let end = header[..100].iter().position(|&byte| byte == 0).unwrap();
+            std::str::from_utf8(&header[..end]).unwrap()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec!["sub", "sub/config.yml", "sub/deep", "sub/deep/data.txt"]
+    );
+
+    let archive = parse_directory_archive(&packed).unwrap();
+    let paths: Vec<Vec<&str>> = archive
+        .entries
+        .iter()
+        .map(|entry| {
+            entry
+                .path
+                .components()
+                .map(|component| component.as_os_str().to_str().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            vec!["sub"],
+            vec!["sub", "config.yml"],
+            vec!["sub", "deep"],
+            vec!["sub", "deep", "data.txt"],
+        ]
+    );
 }
 
 #[test]
