@@ -534,10 +534,11 @@ EXAMPLES
 ")]
     List,
 
-    /// Encrypt named tracked files to the keyring
+    /// Encrypt named tracked files and directories to the keyring
     #[command(after_long_help = "\
-Encrypts each named tracked file to every key in the keyring and leaves
-<name>.secret beside where the plaintext was (notes -> notes.secret).
+Encrypts each named tracked file or directory to every key in the keyring
+and leaves <name>.secret beside where the plaintext was (notes ->
+notes.secret, docs/confidential -> docs/confidential.secret).
 You gitignore the PLAINTEXT filenames and commit the .secret files:
 a fresh clone carrying only ciphertext stays decryptable by every
 keyring member via reveal.
@@ -583,6 +584,23 @@ name refuses (error code 71). The allowance check (error code 72) then
 applies to the named files only, and names only the offenders among
 them. You name the file, the gate checks that file.
 
+A tracked directory hides as one secret: its tree is packed into a
+deterministic tar.gz archive (sorted entries, zero mtime/uid/gid, empty
+owner names, normalized modes, fixed gzip header) and encrypted as one
+<directory>.secret. Packing refuses symlinks, hard links, non-regular
+files, more than 100,000 entries, or more than 256 MiB of uncompressed
+content, all before any ciphertext is written. A directory is stricter
+than a file on the allowance gate: every scoped hide of an on-disk
+directory requires directory-specific allowance even when its ciphertext
+is already committed, so a manifest kind flip cannot turn file consent
+into directory exfiltration. Unchanged trees yield byte-identical
+decrypted archive payloads; age ciphertext bytes still differ because
+encryption uses fresh randomness. By default hide then shreds exactly the
+packed file set and removes the empty directories; files that appeared
+after packing are never deleted, and an unexplained remainder fails the
+command rather than silently claiming the tree is gone.
+--keep-plaintext and GIT_VEIL_KEEP_PLAINTEXT=1 keep the whole tree.
+
 The whole-manifest re-encrypt is the ring-change pass, and it is a
 separate command: git-veil rotate.
 
@@ -592,6 +610,7 @@ EXAMPLES
   $ GIT_VEIL_KEEP_PLAINTEXT=1 git-veil hide .env
   $ git-veil hide .env --git-remote upstream
   $ git-veil hide .env config.yml    # encrypt exactly the named files
+  $ git-veil hide docs/confidential    # pack the directory tree into one .secret
   $ echo .env >> .gitignore    # ignore plaintext names; commit the .secret files
 ")]
     Hide {

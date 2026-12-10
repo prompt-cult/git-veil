@@ -464,7 +464,7 @@ _git-veil_commands() {
 'allow:Allow files and directories for encryption on this machine' \
 'remove-file:Untrack files (deletes the sibling .secret unless --keep-ciphertext)' \
 'list:List all tracked files' \
-'hide:Encrypt named tracked files to the keyring' \
+'hide:Encrypt named tracked files and directories to the keyring' \
 'rotate:Re-encrypt every tracked ciphertext to the current keyring' \
 'reveal:Decrypt named tracked files back to plaintext' \
 'cat:Decrypt a single tracked file to stdout' \
@@ -558,7 +558,7 @@ _git-veil__subcmd__help_commands() {
 'allow:Allow files and directories for encryption on this machine' \
 'remove-file:Untrack files (deletes the sibling .secret unless --keep-ciphertext)' \
 'list:List all tracked files' \
-'hide:Encrypt named tracked files to the keyring' \
+'hide:Encrypt named tracked files and directories to the keyring' \
 'rotate:Re-encrypt every tracked ciphertext to the current keyring' \
 'reveal:Decrypt named tracked files back to plaintext' \
 'cat:Decrypt a single tracked file to stdout' \

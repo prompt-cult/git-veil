@@ -337,6 +337,18 @@ fn walk_children(
 /// The tracked root itself is not part of the archive; entries are
 /// relative to it and sorted bytewise.
 pub fn pack_directory(root: &Path) -> Result<Vec<u8>> {
+    let (bytes, _) = pack_directory_with_files(root)?;
+    Ok(bytes)
+}
+
+/// Packs a tracked directory and returns the archive bytes together with
+/// the repo-tree-relative paths of exactly the file entries that were
+/// packed, in archive order.
+///
+/// The file set is the shredding contract: hide shreds exactly these
+/// paths and nothing else. It is computed from the same single walk that
+/// produced the archive, so the archive and the shred set cannot drift.
+pub fn pack_directory_with_files(root: &Path) -> Result<(Vec<u8>, Vec<PathBuf>)> {
     let walked = walk_tracked_directory(root)?;
     let mut named = Vec::with_capacity(walked.len());
     for entry in walked {
@@ -344,6 +356,12 @@ pub fn pack_directory(root: &Path) -> Result<Vec<u8>> {
         named.push((name, entry));
     }
     named.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let file_paths: Vec<PathBuf> = named
+        .iter()
+        .filter(|(_, entry)| entry.kind == EntryKind::File)
+        .map(|(_, entry)| entry.path.clone())
+        .collect();
 
     let mut tar = Vec::new();
     for (name, entry) in named {
@@ -360,7 +378,37 @@ pub fn pack_directory(root: &Path) -> Result<Vec<u8>> {
     }
     tar.extend_from_slice(&[0u8; 2 * TAR_BLOCK]);
 
-    gzip_fixed(&tar)
+    Ok((gzip_fixed(&tar)?, file_paths))
+}
+
+/// Removes directories that are empty, deepest first, including the root.
+///
+/// Used after shredding the packed file set of a directory hide. Directories
+/// are inspected without following symlinks, so a symlink child can never
+/// be mistaken for a directory or traversed. A directory that still holds
+/// anything (a file, a symlink, or a non-empty subdirectory) is left in
+/// place. Any removal failure propagates to the caller.
+pub fn remove_empty_directories(root: &Path) -> Result<()> {
+    for child in fs::read_dir(root)
+        .with_context(|| format!("Failed to read directory: {}", root.display()))?
+    {
+        let child = child
+            .with_context(|| format!("Failed to read a directory entry in: {}", root.display()))?;
+        let metadata = fs::symlink_metadata(child.path())
+            .with_context(|| format!("Failed to stat tree entry: {}", child.path().display()))?;
+        if metadata.is_dir() {
+            remove_empty_directories(&child.path())?;
+        }
+    }
+    // Re-read after the recursion: the recursion may have emptied this
+    // directory itself.
+    let mut remaining = fs::read_dir(root)
+        .with_context(|| format!("Failed to read directory: {}", root.display()))?;
+    if remaining.next().is_none() {
+        fs::remove_dir(root)
+            .with_context(|| format!("Failed to remove empty directory: {}", root.display()))?;
+    }
+    Ok(())
 }
 
 fn archive_name_for_pack(path: &Path) -> Result<String> {

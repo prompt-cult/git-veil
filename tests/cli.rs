@@ -11,8 +11,9 @@ use git_veil::cli::{Cli, Commands};
 use git_veil::{
     cmd_add_file, cmd_add_file_with_force, cmd_add_key, cmd_allow, cmd_cat, cmd_changes, cmd_clean,
     cmd_forget, cmd_hide, cmd_import, cmd_init, cmd_list_keys, cmd_remove_file, cmd_remove_key,
-    cmd_repo_id, cmd_reveal, cmd_verify_keys, cmd_whoami, derive_repo_id, exit_code_of,
-    export_public_key, generate_signing_keypair, generate_x25519_private_key, get_remote_push_url,
+    cmd_repo_id, cmd_reveal, cmd_verify_keys, cmd_whoami, decrypt_with_x25519_private_key,
+    derive_repo_id, exit_code_of, export_public_key, generate_signing_keypair,
+    generate_x25519_private_key, get_remote_push_url, parse_directory_archive,
     x25519_public_key_encoding, AllowanceStore, ExitCode, Keyring, TrackedFiles, TrackedKind,
     TrustPinStore, TrustStore,
 };
@@ -2647,4 +2648,305 @@ fn test_allow_directory_refuses_symlink_root() {
     )
     .expect_err("a symlink directory root must refuse");
     assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+}
+
+// ---------------------------------------------------------------------------
+// Directory hide: packed-tree ciphertext and shredding
+// ---------------------------------------------------------------------------
+
+/// The directory-secret fixture: a collaborator on the ring, a tracked
+/// directory tree, and the repo-relative tracked root.
+fn dir_hide_fixture(
+    label: &str,
+    inner_files: &[&str],
+) -> (TestRepo, PathBuf, age::x25519::Identity) {
+    let fixture = TestRepo::new(label);
+    let (collab_identity, _) = fixture.add_collaborator("alice@example.com");
+    fixture.import_identity(&collab_identity, "alice.age");
+    let root = create_dir_tree(&fixture, "docs/confidential", inner_files);
+    cmd_add_file(
+        &fixture.repo.path,
+        vec!["docs/confidential".to_string()],
+        "origin",
+        &fixture.key_store.path,
+    )
+    .expect("add-file directory");
+    (fixture, root, collab_identity)
+}
+
+/// The sorted packed file paths of a decrypted directory archive.
+fn archive_file_paths(archive: &git_veil::Archive) -> Vec<String> {
+    let mut paths: Vec<String> = archive
+        .file_paths()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn test_hide_directory_creates_valid_ciphertext_and_removes_tree_by_default() {
+    let (fixture, _root, collab_identity) = dir_hide_fixture(
+        "hide-directory",
+        &["notes.md", "sub/config.yml", "sub/deep/leaf.txt"],
+    );
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory");
+
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists(), "the sibling ciphertext must exist");
+    let ciphertext = fs::read(&secret).unwrap();
+    assert!(
+        ciphertext.starts_with(b"age-encryption.org"),
+        "the archive must be encrypted as age ciphertext"
+    );
+
+    let decrypted = decrypt_with_x25519_private_key(&ciphertext, &collab_identity).unwrap();
+    let archive = parse_directory_archive(&decrypted).expect("decrypted archive must validate");
+    assert_eq!(
+        archive_file_paths(&archive),
+        vec![
+            "notes.md".to_string(),
+            "sub/config.yml".to_string(),
+            "sub/deep/leaf.txt".to_string(),
+        ],
+        "the archive must carry exactly the packed tree files"
+    );
+
+    // The whole tree is gone by default, empty directories included; the
+    // parent above the tracked root stays.
+    assert!(!fixture.repo.join("docs/confidential").exists());
+    assert!(!fixture.repo.join("docs/confidential/notes.md").exists());
+    assert!(!fixture.repo.join("docs/confidential/sub").exists());
+    assert!(fixture.repo.join("docs").is_dir());
+}
+
+#[test]
+fn test_hide_directory_keep_plaintext_retains_tree() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-keep", &["notes.md", "sub/config.yml"]);
+
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("hide directory --keep-plaintext");
+
+    assert!(fixture.repo.join("docs/confidential/notes.md").exists());
+    assert!(fixture
+        .repo
+        .join("docs/confidential/sub/config.yml")
+        .exists());
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_hide_directory_refuses_link_introduced_after_add_before_writes() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-link-after-add", &["notes.md"]);
+    std::os::unix::fs::symlink(
+        fixture.repo.join("notes.md"),
+        fixture.repo.join("docs/confidential/escape"),
+    )
+    .unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("a symlink inside the tree must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnsafePath as i32);
+
+    assert!(
+        !fixture.repo.join("docs/confidential.secret").exists(),
+        "no ciphertext may be written before packing succeeds"
+    );
+    assert!(
+        fixture.repo.join("docs/confidential/notes.md").exists(),
+        "the tree must be untouched by the refusal"
+    );
+}
+
+#[test]
+fn test_hide_directory_ciphertext_ignored_exits_40() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-ignored-secret", &["notes.md"]);
+    // A broad `*.secret` rule swallows the directory ciphertext: hide must
+    // refuse rather than write a ciphertext that can never be committed.
+    fs::write(
+        fixture.repo.join(".gitignore"),
+        b"docs/confidential\n*.secret\n",
+    )
+    .unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("an ignored ciphertext path must refuse");
+    assert_eq!(
+        exit_code_of(&err),
+        ExitCode::CiphertextIgnored as i32,
+        "unexpected refusal: {err:#}"
+    );
+
+    assert!(!fixture.repo.join("docs/confidential.secret").exists());
+    assert!(fixture.repo.join("docs/confidential/notes.md").exists());
+}
+
+#[test]
+fn test_hide_directory_missing_allowance_exits_72_even_when_established() {
+    let (fixture, _root, _collab_identity) =
+        dir_hide_fixture("hide-directory-no-allowance", &["notes.md"]);
+
+    // First hide with --keep-plaintext leaves the tree and establishes the
+    // ciphertext; commit it so the git index classifies it as established.
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("first hide");
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["add", "docs/confidential.secret"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let status = std::process::Command::new("git")
+        .current_dir(&fixture.repo.path)
+        .args(["commit", "-m", "add ciphertext"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    // Purge the machine-local allowance record, so the directory has no
+    // directory-specific allowance on this machine.
+    let repo_id =
+        derive_repo_id(&get_remote_push_url(&fixture.repo.path, "origin").unwrap()).unwrap();
+    let pin = TrustPinStore::read_pin(&fixture.key_store.path, &repo_id)
+        .unwrap()
+        .unwrap();
+    AllowanceStore::purge(&fixture.key_store.path, &repo_id, &pin, "owner@example.com").unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("a directory without directory-specific allowance must refuse");
+    assert_eq!(exit_code_of(&err), ExitCode::UnintendedEncryption as i32);
+
+    // Nothing changed: the tree and the established ciphertext survive.
+    assert!(fixture.repo.join("docs/confidential/notes.md").exists());
+    assert!(fixture.repo.join("docs/confidential.secret").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_hide_directory_shred_failure_leaves_ciphertext_durable() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fixture, _root, _collab_identity) = dir_hide_fixture(
+        "hide-directory-shred-failure",
+        &["notes.md", "sub/config.yml"],
+    );
+
+    // Make the tree unremovable so shredding fails after the ciphertext
+    // write: removing a file needs write permission on its parent.
+    // Read and traverse still work, so packing succeeds.
+    let tree = fixture.repo.join("docs/confidential");
+    let mut perms = fs::metadata(&tree).unwrap().permissions();
+    perms.set_mode(0o500);
+    fs::set_permissions(&tree, perms).unwrap();
+
+    let err = cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect_err("shredding must fail on an unremovable tree");
+    let _ = err;
+
+    // Restore permissions so the fixture can clean up.
+    let mut perms = fs::metadata(&tree).unwrap().permissions();
+    perms.set_mode(0o700);
+    fs::set_permissions(&tree, perms).unwrap();
+
+    // The ciphertext is durably present and a valid age payload.
+    let secret = fixture.repo.join("docs/confidential.secret");
+    assert!(secret.exists(), "ciphertext must survive a shred failure");
+    let ciphertext = fs::read(&secret).unwrap();
+    assert!(ciphertext.starts_with(b"age-encryption.org"));
+}
+
+#[test]
+fn test_rehide_directory_yields_byte_identical_decrypted_payload_but_fresh_ciphertext() {
+    let (fixture, _root, collab_identity) =
+        dir_hide_fixture("rehide-directory", &["notes.md", "sub/config.yml"]);
+
+    // First hide keeps the tree so it can be re-hidden.
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        true,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("first hide");
+    let first = fs::read(fixture.repo.join("docs/confidential.secret")).unwrap();
+
+    // Second hide (default) rewrites the ciphertext and shreds the tree.
+    cmd_hide(
+        &fixture.repo.path,
+        "origin",
+        &fixture.key_store.path,
+        false,
+        vec!["docs/confidential".to_string()],
+    )
+    .expect("second hide");
+    let second = fs::read(fixture.repo.join("docs/confidential.secret")).unwrap();
+
+    // Unchanged trees produce byte-identical decrypted archive payloads...
+    let payload_a = decrypt_with_x25519_private_key(&first, &collab_identity).unwrap();
+    let payload_b = decrypt_with_x25519_private_key(&second, &collab_identity).unwrap();
+    assert_eq!(
+        payload_a, payload_b,
+        "decrypted payloads must be byte-identical"
+    );
+    // ...while age ciphertext bytes differ because encryption uses fresh
+    // randomness.
+    assert_ne!(
+        first, second,
+        "fresh randomness must change the ciphertext bytes"
+    );
+
+    let archive = parse_directory_archive(&payload_b).unwrap();
+    assert_eq!(
+        archive_file_paths(&archive),
+        vec!["notes.md".to_string(), "sub/config.yml".to_string()]
+    );
 }
