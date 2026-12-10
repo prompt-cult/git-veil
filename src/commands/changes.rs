@@ -60,7 +60,7 @@ pub fn cmd_changes(
 
     // Resolve the requested files to their repo-relative tracked forms
     let targets: Vec<PathBuf> = if files.is_empty() {
-        tracked.files.clone()
+        tracked.paths().map(Path::to_path_buf).collect()
     } else {
         let mut resolved = Vec::new();
         for file in &files {
@@ -71,7 +71,7 @@ pub fn cmd_changes(
                 "check",
             )?;
 
-            if !tracked.files.contains(&relative) {
+            if !tracked.contains(&relative) {
                 anyhow::bail!("file not tracked: {}. Add it before checking it", file);
             }
 

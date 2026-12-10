@@ -930,13 +930,15 @@ writes preserve the legacy string form for files and emit
 required: the new reader accepts existing manifests, and old readers continue to
 accept file-only manifests. Old readers necessarily refuse a manifest once it
 contains a directory entry. Manifest shape is validated with generated RFC 8927
-JTD validators; applying the missing-kind default is normalization after
-validation. A path has exactly one kind. Changing its kind requires
-`remove-file` followed by `add-file`. No tracked path may be an ancestor or
-descendant of another tracked path: overlapping file and directory secrets
-would make shredding, change detection, and revocation ambiguous. The manifest
-loader validates every path before any command uses it (`TrackedFiles::load`,
-`TrackedEntry`, `TrackedKind`, src/tracked_files.rs).
+JTD validators before any normalization; applying the missing-kind default is
+normalization after validation. A path has exactly one kind. Changing its kind
+requires `remove-file` followed by `add-file`. No tracked path may be an
+ancestor or descendant of another tracked path: overlapping file and directory
+secrets would make shredding, change detection, and revocation ambiguous. The
+manifest loader validates every path and every invariant before any command
+uses it (`TrackedFiles::load`, `TrackedEntry`, `TrackedKind`,
+src/tracked_files.rs). Path-safety refusals exit 71; duplicate, overlapping,
+kind-conflicting, or malformed typed entries exit 75 (`InvalidManifest`).
 
 `add-file` accepts either a regular file or a directory. A directory is tracked
 as one path and one sibling `<path>.secret` ciphertext. The directory root and
@@ -1230,3 +1232,4 @@ codes are never renumbered, only appended.
 | 72   | UnintendedEncryption         | `hide` refuses to first-encrypt a tracked path never allowed on this machine (see "Allowance") |
 | 73   | DuplicatePrincipalLabel      | `add-key` refuses a keyring label that already exists; a key is never replaced (a lost key needs full removal, then a fresh `add-key`) |
 | 74   | InvalidDirectoryArchive     | Decrypted bytes are not a valid git-veil directory ZIP, or use an unsupported archive structure |
+| 75   | InvalidManifest             | The typed tracked manifest is invalid: a duplicate, overlapping, kind-conflicting, or malformed typed entry |

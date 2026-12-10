@@ -84,7 +84,7 @@ pub fn cmd_reveal(
             PathResolveMode::LexicalStripValidateRelative,
             "reveal",
         )?;
-        if !tracked.files.contains(&relative) {
+        if !tracked.contains(&relative) {
             return Err(coded(
                 ExitCode::UnsafePath,
                 format!(

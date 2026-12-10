@@ -123,7 +123,7 @@ fn add_files(
                 "warning: a ciphertext path is git-ignored with error code 40 so it will never reach the repository. Fix .gitignore before hiding"
             );
         }
-        tracked.add(value.clone());
+        tracked.add_file(value.clone())?;
     }
 
     tracked.save(tracked_path)?;

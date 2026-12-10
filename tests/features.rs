@@ -149,8 +149,7 @@ impl Fixture {
     fn tracked_names(&self) -> Vec<String> {
         TrackedFiles::load(&self.repo.path.join(".git-veil/tracked.json"))
             .unwrap()
-            .files
-            .iter()
+            .paths()
             .map(|p| p.to_string_lossy().to_string())
             .collect()
     }

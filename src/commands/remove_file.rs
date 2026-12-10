@@ -40,7 +40,7 @@ pub fn cmd_remove_file(repo_root: &Path, files: Vec<String>, keep_ciphertext: bo
             "remove",
         )?;
 
-        if !tracked.files.contains(&relative) {
+        if !tracked.contains(&relative) {
             anyhow::bail!("file not tracked: {}. Add it before removing it", file);
         }
         ensure_regular_file(repo_root, &relative)?;

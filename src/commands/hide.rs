@@ -113,7 +113,7 @@ pub fn cmd_hide(
             PathResolveMode::CanonicaliseRequireExists,
             "hide",
         )?;
-        if !tracked.files.contains(&relative) {
+        if !tracked.contains(&relative) {
             return Err(coded(
                 ExitCode::UnsafePath,
                 format!(

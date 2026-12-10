@@ -11,6 +11,11 @@ mod exit_codes;
 mod fingerprint;
 mod fs_atomic;
 mod gates;
+/// Generated RFC 8927 JTD validators (`src/jtd_gen.rs`, from schemas/ via
+/// scripts/gen-jtd.sh). Loop-only locals and the fn-level snake-case
+/// names are generator artifacts, not lint targets.
+#[allow(unused_variables, non_snake_case, clippy::unnecessary_map_or)]
+mod jtd_gen;
 mod key_discovery;
 mod keyring;
 mod permissions;
@@ -79,5 +84,7 @@ pub use signing::{
     generate_signing_keypair, keyring_content_digest, parse_signing_key, parse_verifying_key,
     sign_keyring_content, verify_keyring_signature,
 };
-pub use tracked_files::{get_git_config_email, validate_tracked_path, TrackedFiles};
+pub use tracked_files::{
+    get_git_config_email, validate_tracked_path, TrackedEntry, TrackedFiles, TrackedKind,
+};
 pub use trust_store::{RingPassStore, TrustPinStore, TrustStore};

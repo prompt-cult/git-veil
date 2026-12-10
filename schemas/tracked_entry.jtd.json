@@ -1,0 +1,15 @@
+{
+  "properties": {
+    "path": {
+      "type": "string"
+    }
+  },
+  "optionalProperties": {
+    "kind": {
+      "enum": [
+        "file",
+        "directory"
+      ]
+    }
+  }
+}

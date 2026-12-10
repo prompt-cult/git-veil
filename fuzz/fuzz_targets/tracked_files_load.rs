@@ -31,11 +31,11 @@ fuzz_target!(|data: &[u8]| {
     let temp = std::env::temp_dir().join(format!("git-veil-fuzz-tracked-{}", std::process::id()));
     if std::fs::write(&temp, data).is_ok() {
         if let Ok(tracked) = TrackedFiles::load(&temp) {
-            for file in &tracked.files {
+            for entry in &tracked.entries {
                 assert!(
-                    validate_tracked_path(file).is_ok(),
+                    validate_tracked_path(&entry.path).is_ok(),
                     "TrackedFiles::load returned Ok with an unvalidated path: {:?}",
-                    file
+                    entry.path
                 );
             }
         }

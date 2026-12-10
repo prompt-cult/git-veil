@@ -64,6 +64,9 @@ pub enum ExitCode {
     /// `add-key` refuses a label that is already in the keyring; a key is
     /// never replaced.
     DuplicatePrincipalLabel = 73,
+    /// The typed tracked manifest is invalid: duplicate, overlapping, or
+    /// kind-conflicting entries, or a malformed typed entry.
+    InvalidManifest = 75,
 }
 
 impl ExitCode {
@@ -91,6 +94,7 @@ impl ExitCode {
         ExitCode::UnsafePath,
         ExitCode::UnintendedEncryption,
         ExitCode::DuplicatePrincipalLabel,
+        ExitCode::InvalidManifest,
     ];
 
     /// The enum name, as printed by `git-veil error-codes`.
@@ -118,6 +122,7 @@ impl ExitCode {
             ExitCode::UnsafePath => "UnsafePath",
             ExitCode::UnintendedEncryption => "UnintendedEncryption",
             ExitCode::DuplicatePrincipalLabel => "DuplicatePrincipalLabel",
+            ExitCode::InvalidManifest => "InvalidManifest",
         }
     }
 
@@ -167,6 +172,9 @@ impl ExitCode {
             }
             ExitCode::DuplicatePrincipalLabel => {
                 "add-key refuses a label already in the keyring; a key is never replaced"
+            }
+            ExitCode::InvalidManifest => {
+                "the typed tracked manifest is invalid: a duplicate, overlapping, kind-conflicting, or malformed entry"
             }
         }
     }

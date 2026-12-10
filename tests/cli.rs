@@ -207,8 +207,7 @@ impl TestRepo {
     fn tracked_names(&self) -> Vec<String> {
         TrackedFiles::load(&self.repo.path.join(".git-veil/tracked.json"))
             .unwrap()
-            .files
-            .iter()
+            .paths()
             .map(|p| p.to_string_lossy().to_string())
             .collect()
     }
@@ -591,7 +590,7 @@ fn test_failed_add_file_leaves_no_allowance() {
 
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
     assert!(
-        !tracked.files.contains(&good),
+        !tracked.contains(&good),
         "a failed add-file must not track the earlier path"
     );
     assert!(
@@ -616,7 +615,7 @@ fn test_add_file_refuses_secret_suffix_unless_path_is_named_with_force() {
     assert!(message.contains("tracks the plaintext name"), "{message}");
     assert!(message.contains("--force fixture.secret"), "{message}");
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
-    assert!(!tracked.files.contains(&PathBuf::from("fixture.secret")));
+    assert!(!tracked.contains(&PathBuf::from("fixture.secret")));
 
     cmd_add_file_with_force(
         &fixture.repo.path,
@@ -627,7 +626,7 @@ fn test_add_file_refuses_secret_suffix_unless_path_is_named_with_force() {
     )
     .expect("a named --force path explicitly opts into tracking a .secret plaintext");
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.contains(&PathBuf::from("fixture.secret")));
+    assert!(tracked.contains(&PathBuf::from("fixture.secret")));
 }
 
 #[test]
@@ -651,7 +650,7 @@ fn test_successful_add_file_records_allowance() {
     .expect("add-file");
 
     let tracked = TrackedFiles::load(&fixture.repo.path.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.contains(&encrypted));
+    assert!(tracked.contains(&encrypted));
     assert!(
         AllowanceStore::contains(
             &fixture.key_store.path,
@@ -687,9 +686,9 @@ fn test_add_file_and_list_files() {
     .expect("add-file config.yml");
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert_eq!(tracked.files.len(), 2);
-    assert!(tracked.files.contains(&PathBuf::from(".env")));
-    assert!(tracked.files.contains(&PathBuf::from("config.yml")));
+    assert_eq!(tracked.len(), 2);
+    assert!(tracked.contains(&PathBuf::from(".env")));
+    assert!(tracked.contains(&PathBuf::from("config.yml")));
 }
 
 /// `list` is pure unix: stdout is exactly one repo-relative tracked path
@@ -756,7 +755,7 @@ fn test_remove_file_untracks_file() {
     cmd_remove_file(&fixture.repo.path, vec![".env".to_string()], false).expect("remove-file");
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.is_empty());
+    assert!(tracked.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -2273,7 +2272,7 @@ fn test_add_alias_tracks_files() {
     );
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.contains(&PathBuf::from(".env")));
+    assert!(tracked.contains(&PathBuf::from(".env")));
 }
 
 /// `git-veil rm` is a retained alias of `git-veil remove-file`.
@@ -2304,7 +2303,7 @@ fn test_rm_alias_untracks_files() {
     );
 
     let tracked = TrackedFiles::load(&fixture.repo.join(".git-veil/tracked.json")).unwrap();
-    assert!(tracked.files.is_empty());
+    assert!(tracked.is_empty());
 }
 
 /// `tell` is a hard cut: the retired name is an unknown subcommand, a

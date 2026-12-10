@@ -52,7 +52,7 @@ pub fn cmd_cat(
         "cat",
     )?;
 
-    if !tracked.files.contains(&relative) {
+    if !tracked.contains(&relative) {
         anyhow::bail!("file not tracked: {}. Add it before reading it", file);
     }
 
