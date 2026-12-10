@@ -729,8 +729,10 @@ files revealed
 
 Exit codes: 21 (no matching private key), 22 (principal not in the
 keyring), 43 (plaintext tracked in git), 60 (decryption failed), 63
-(signature verification failed), 71 (unknown or unsafe path), plus the
-gated-chain codes 10/11/12/14, plus 30.
+(signature verification failed), 70 (archive resource limit, directory
+reveal), 71 (unknown or unsafe path, or an existing destination), 74
+(invalid directory archive), plus the gated-chain codes 10/11/12/14,
+plus 30.
 
 ### `cat`
 

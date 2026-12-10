@@ -402,6 +402,80 @@ pub(crate) fn ensure_directory_repo_path(repo_root: &Path, relative: &Path) -> R
     Ok(())
 }
 
+/// Walks a repo-relative directory destination path component by component
+/// from the canonical repository root and refuses any symlink in the path.
+///
+/// This is the reveal counterpart of [`ensure_directory_repo_path`]: the
+/// destination is normally absent at reveal time, so the final component may
+/// be missing (and is not required to be anything when present — an existing
+/// destination is refused later by the staging publisher with exit 71). Every
+/// existing ancestor must be a real directory, never a symlink, so a
+/// symlinked prefix cannot make a staged extraction land outside the
+/// repository.
+pub(crate) fn ensure_directory_destination_repo_path(
+    repo_root: &Path,
+    relative: &Path,
+) -> Result<()> {
+    validate_tracked_path(relative)
+        .with_context(|| format!("Invalid tracked path: {}", relative.display()))?;
+
+    let canonical_root =
+        fs::canonicalize(repo_root).context("Failed to canonicalise repository root")?;
+    let mut current = canonical_root;
+    let component_count = relative.components().count();
+    for (index, component) in relative.components().enumerate() {
+        let Component::Normal(name) = component else {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "Tracked path contains forbidden {:?} component: {}",
+                    component,
+                    relative.display()
+                ),
+            ));
+        };
+        current.push(name);
+        let is_last = index + 1 == component_count;
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            // A missing component is only a problem for extraction, which
+            // refuses a missing destination parent with exit 71.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if is_last {
+                    return Ok(());
+                }
+                return Ok(());
+            }
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("Failed to stat tracked path: {}", relative.display())
+                });
+            }
+        };
+
+        if metadata.file_type().is_symlink() {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "tracked path is a symlink. Refusing to read. Remove the link and re-add the real directory: {}",
+                    relative.display()
+                ),
+            ));
+        }
+        if !is_last && !metadata.is_dir() {
+            return Err(coded(
+                ExitCode::UnsafePath,
+                format!(
+                    "tracked path traverses a non-directory ancestor: {}",
+                    relative.display()
+                ),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 /// Refuses when the literal user-supplied path names a symlink as its
 /// final component or as any existing ancestor.
 ///

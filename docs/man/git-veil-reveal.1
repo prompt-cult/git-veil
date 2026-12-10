@@ -30,10 +30,19 @@ verified against the pinned trusted key before any decryption. Your
 principal comes from git config user.email or \-\-email; a missing private
 key exits with code 21 and the create\-and\-back\-up recipe.
 
-reveal covers exactly the named files: each must already be tracked \-
+reveal covers exactly the named paths: each must already be tracked \-
 an unknown or untracked name refuses (error code 71). Reveal is never
 gated by the encryption allowance: decryption needs only keyring
 membership, so a named path is revealed without any allow step.
+
+A tracked directory reveals as one staged tree: the archive is decrypted
+and fully validated in memory before any write, then extracted into a
+fresh sibling staging directory and published with one same\-volume
+rename. The destination must not already exist (exit 71), and neither
+the destination root nor any archived file path may be tracked in git
+(exit 43). Malformed archives exit 74; resource limits exit 70. Any
+validation, decryption, or staging failure leaves the destination
+untouched and removes staging debris.
 
 reveal is the inverse of hide; cat prints one
 file without touching disk state.
@@ -49,3 +58,4 @@ EXAMPLES
   $ git\-veil reveal .env    # restore only .env, leave every other file hidden
   $ git\-veil reveal .env \-\-email alice@example.com
   $ git\-veil reveal .env config.yml    # restore exactly the named files
+  $ git\-veil reveal docs/confidential  # restore a tracked directory tree

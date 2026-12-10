@@ -207,7 +207,7 @@ fn write_gitignore(path: &Path, content: &str) -> Result<()> {
     write_atomic(path, content.as_bytes()).with_context(|| "Failed to write .gitignore".to_string())
 }
 
-fn output_status_message(context: &str, output: &std::process::Output) -> String {
+pub(crate) fn output_status_message(context: &str, output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stderr = stderr.trim();
     let code = output.status.code().unwrap_or(-1);
