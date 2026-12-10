@@ -230,6 +230,23 @@ pub fn validate_tracked_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Normalises a repo-relative path to the `/` separator used by git,
+/// allowance records, and machine-readable command output.
+///
+/// On Windows a `PathBuf` formats with `\` separators; those consumers only
+/// understand `/`. On Unix a backslash is an ordinary filename character, so
+/// it must remain untouched.
+pub(crate) fn normalize_separators(relative_path: &str) -> String {
+    #[cfg(windows)]
+    {
+        relative_path.replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        relative_path.to_string()
+    }
+}
+
 /// Walks a repo-relative path component by component from the canonical
 /// repository root and refuses any symlink in the path.
 ///

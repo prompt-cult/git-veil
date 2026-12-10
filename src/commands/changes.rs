@@ -8,13 +8,19 @@ use crate::directory_archive::{pack_directory, parse_directory_archive, ArchiveE
 use crate::exit_codes::{coded, ExitCode};
 use crate::key_discovery::discover_x25519_private_key;
 use crate::tracked_files::{
-    ensure_regular_file, resolve_repo_relative_input, PathResolveMode, TrackedKind,
+    ensure_regular_file, normalize_separators, resolve_repo_relative_input, PathResolveMode,
+    TrackedKind,
 };
 use crate::{decrypt_with_x25519_private_key, verify_keyring_against_trust, TrackedFiles};
 
 /// Splits bytes into lines on '\n' for the compact text diff.
 fn split_lines(bytes: &[u8]) -> Vec<&[u8]> {
     bytes.split(|&b| b == b'\n').collect()
+}
+
+/// Formats a repo-relative path for stable, machine-readable output.
+fn display_repo_relative(path: &Path) -> String {
+    normalize_separators(&path.to_string_lossy())
 }
 
 /// Reports where the on-disk plaintext differs from the last hidden
@@ -97,7 +103,7 @@ pub fn cmd_changes(
 
         // No ciphertext yet: the file was never hidden
         if !encrypted_path.exists() {
-            eprintln!("no hidden version: {}", file.display());
+            eprintln!("no hidden version: {}", display_repo_relative(file));
             continue;
         }
 
@@ -118,7 +124,7 @@ pub fn cmd_changes(
             Err(_) => {
                 eprintln!(
                     "not present on disk because it is hidden: {}",
-                    file.display()
+                    display_repo_relative(file)
                 );
                 continue;
             }
@@ -142,7 +148,7 @@ pub fn cmd_changes(
 
         // Differ: preserve the file command's compact stdout/stderr split.
         if !hidden.contains(&0u8) && !on_disk.contains(&0u8) {
-            println!("changed: {}", file.display());
+            println!("changed: {}", display_repo_relative(file));
         }
         print_content_diff(&hidden, &on_disk, file);
         changed.push(file.clone());
@@ -175,7 +181,7 @@ fn report_directory_changes(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             eprintln!(
                 "not present on disk because it is hidden: {}",
-                directory.display()
+                display_repo_relative(directory)
             );
             return Ok(());
         }
@@ -212,11 +218,11 @@ fn report_directory_changes(
         let path = directory.join(inner);
         match (old, new) {
             (None, Some(_)) => {
-                println!("added: {}", path.display());
+                println!("added: {}", display_repo_relative(&path));
                 changed.push(path);
             }
             (Some(_), None) => {
-                println!("removed: {}", path.display());
+                println!("removed: {}", display_repo_relative(&path));
                 changed.push(path);
             }
             (Some(old), Some(new)) => {
@@ -224,7 +230,7 @@ fn report_directory_changes(
                     || old.executable != new.executable
                     || old.content != new.content
                 {
-                    println!("changed: {}", path.display());
+                    println!("changed: {}", display_repo_relative(&path));
                     if old.kind == EntryKind::File && new.kind == EntryKind::File {
                         print_content_diff(&old.content, &new.content, &path);
                     }
@@ -266,7 +272,7 @@ fn print_content_diff(hidden: &[u8], on_disk: &[u8], path: &Path) {
             "differs in size {} bytes against {} bytes: {}",
             hidden.len(),
             on_disk.len(),
-            path.display()
+            display_repo_relative(path)
         );
     }
 }

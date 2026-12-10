@@ -788,7 +788,9 @@ the principal:
   needs a second step.
 - **Keyed to (pin, principal), not manifest state.** The store is
   `<key store>/allowances/<sanitized repo id>/<record key>`, one
-  repo-relative path per line (`AllowanceStore`, src/allowance.rs). The
+  repo-relative path per line with `/` separators on every platform
+  (`AllowanceStore`, src/allowance.rs). Lookups accept either separator
+  spelling on Windows, including records written by older versions. The
   record key is SHA-256 over the lowercase pin fingerprint, one colon, and
   the principal, printed as 64 lowercase hex characters
   (`allowance_record_key`). It is a record key that names a consent file,

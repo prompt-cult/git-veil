@@ -9,8 +9,9 @@ use crate::commands::allow::resolve_allowance_anchor;
 use crate::exit_codes::{coded, ExitCode};
 use crate::fs_atomic::write_atomic;
 use crate::tracked_files::{
-    ensure_directory_repo_path, get_git_config_email, refuse_literal_symlink_components,
-    resolve_repo_relative_input, PathResolveMode, TrackedFiles, TrackedKind,
+    ensure_directory_repo_path, get_git_config_email, normalize_separators,
+    refuse_literal_symlink_components, resolve_repo_relative_input, PathResolveMode, TrackedFiles,
+    TrackedKind,
 };
 
 /// Adds files to the tracked files list.
@@ -306,22 +307,6 @@ fn literal_gitignore_rule(relative_path: &str) -> String {
     pattern
 }
 
-/// Normalises a repo-relative path to the `/` separator git expects.
-///
-/// On Windows a `PathBuf` formats with `\` separators; git's ignore
-/// engine and pathspecs only understand `/`. Everything git-veil hands
-/// to git — the literal ignore rule, check-ignore verification, index
-/// lookups — must use `/` so the written rule matches the path git sees.
-pub(crate) fn normalize_separators(relative_path: &str) -> String {
-    #[cfg(windows)]
-    {
-        relative_path.replace('\\', "/")
-    }
-    #[cfg(not(windows))]
-    {
-        relative_path.to_string()
-    }
-}
 #[cfg(unix)]
 fn gitignore_lock(repo_root: &Path) -> Result<std::fs::File> {
     use std::os::unix::io::AsRawFd as _;
