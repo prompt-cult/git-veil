@@ -44,6 +44,35 @@ and checks every theorem with Lean's kernel; no git-veil runtime tests are
 part of this formal project. The Rust correspondence test requires `lake`
 and the pinned toolchain and runs as part of `cargo test --locked`.
 
+## Directory archive model: `GitVeil/DirectoryArchive.lean`
+
+The issue #182 model specifies mixed-shape tracked entries, deterministic ZIP
+packing, archive containment, resource limits, and directory hide/reveal/export
+transitions. `lake build` kernel-checks the following properties:
+
+- A missing entry kind defaults to file; duplicate and overlapping manifest
+  paths are rejected.
+- Equal normalized trees have equal archive payloads. This is not a claim that
+  age ciphertext bytes are deterministic.
+- Traversal, symlinks, file-prefix collisions, and archives above 100,000
+  entries or 256 MiB of uncompressed content are rejected.
+- Accepted archive entries have safe components and remain under the staging
+  root after path joining.
+- The shared security gate dominates directory hide, reveal, and export.
+- Directory-specific allowance is required even when a ciphertext is
+  established; refused hide and resource-limited hide preserve state.
+- Reveal refuses an existing destination, a git-tracked path, or an invalid
+  archive without changing state.
+- Hide establishes ciphertext before shredding, and shredding without
+  ciphertext preserves state.
+- Export writes the exact archive digest and never invokes unpacking.
+
+The same correspondence boundary applies: these theorems are about the Lean
+model. They do not prove the Rust ZIP parser, Git behavior, filesystem race
+freedom, or operating-system rename and shred semantics. A later Rust/Lean
+correspondence test must compare the pure Rust archive-name validators and gate
+cells with these definitions before implementation is claimed to match them.
+
 ## What the model states
 
 [`GitVeil/SecurityModel.lean`](GitVeil/SecurityModel.lean) has explicit state
