@@ -6,10 +6,10 @@ use std::process::ExitCode as StdExitCode;
 use git_veil::{
     check_key_store_permissions,
     cli::{Cli, Commands},
-    cmd_allow, cmd_cat, cmd_changes, cmd_clean, cmd_export, cmd_fingerprint, cmd_forget, cmd_hide,
-    cmd_import, cmd_list, cmd_list_keys, cmd_remove_file, cmd_repo_id, cmd_reveal, cmd_rotate,
-    cmd_trust_permissions, cmd_verify_keys, cmd_whoami, default_key_store, exit_code_of,
-    get_git_config_email, permissions_check_bypassed_from_env, ExitCode,
+    cmd_allow, cmd_cat, cmd_changes, cmd_clean, cmd_export, cmd_export_archive, cmd_fingerprint,
+    cmd_forget, cmd_hide, cmd_import, cmd_list, cmd_list_keys, cmd_remove_file, cmd_repo_id,
+    cmd_reveal, cmd_rotate, cmd_trust_permissions, cmd_verify_keys, cmd_whoami, default_key_store,
+    exit_code_of, get_git_config_email, permissions_check_bypassed_from_env, ExitCode,
 };
 
 /// Resolves the email for commands that accept --email: an explicit,
@@ -272,6 +272,23 @@ fn run() -> Result<()> {
                 &email,
                 &remote,
                 &resolve_key_store(opt, skip_permissions_check)?,
+            )?;
+        }
+        Commands::ExportArchive {
+            directory,
+            output,
+            email,
+            remote,
+            key_store: opt,
+        } => {
+            let email = resolve_email(&repo_root, email)?;
+            cmd_export_archive(
+                &repo_root,
+                &email,
+                &remote,
+                &resolve_key_store(opt, skip_permissions_check)?,
+                &directory,
+                &output,
             )?;
         }
         Commands::Changes {

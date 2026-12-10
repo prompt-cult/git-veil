@@ -49,6 +49,7 @@ pub use commands::cat::cmd_cat;
 pub use commands::changes::cmd_changes;
 pub use commands::clean::cmd_clean;
 pub use commands::export::{cmd_export, export_public_key};
+pub use commands::export_archive::cmd_export_archive;
 pub use commands::export_pin::{cmd_export_pin, cmd_export_pin_with_tips};
 pub use commands::fingerprint::cmd_fingerprint;
 pub use commands::forget::cmd_forget;

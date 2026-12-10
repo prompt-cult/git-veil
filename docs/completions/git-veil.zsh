@@ -220,6 +220,19 @@ _arguments "${_arguments_options[@]}" : \
 ':file -- File to decrypt:_default' \
 && ret=0
 ;;
+(export-archive)
+_arguments "${_arguments_options[@]}" : \
+'--email=[Your email address]:EMAIL:_default' \
+'--git-remote=[Git remote name]:REMOTE:_default' \
+'--git-veil-home=[Key store directory (default\: \$GIT_VEIL_HOME or \$HOME/.git-veil)]:KEY_STORE:_files' \
+'--dangerously-skip-permissions-check[Bypass the key store permission checks (also\: GIT_VEIL_SKIP_PERMISSIONS=1)]' \
+'--tips[Print optional next-step guidance for successful setup and trust commands]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':directory -- Tracked directory whose decrypted archive to export:_default' \
+':output -- Destination path for the exact decrypted archive bytes:_files' \
+&& ret=0
+;;
 (changes)
 _arguments "${_arguments_options[@]}" : \
 '--email=[Your email address]:EMAIL:_default' \
@@ -395,6 +408,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(export-archive)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (changes)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -468,6 +485,7 @@ _git-veil_commands() {
 'rotate:Re-encrypt every tracked ciphertext to the current keyring' \
 'reveal:Decrypt named tracked files back to plaintext' \
 'cat:Decrypt a single tracked file to stdout' \
+'export-archive:Write the exact decrypted tar.gz archive of a tracked directory to a new path' \
 'changes:Report where plaintext differs from the last hidden version' \
 'repo-id:Show the repository ID derived from the git remote push URL' \
 'whoami:Show the principal git-veil will use for you' \
@@ -527,6 +545,11 @@ _git-veil__subcmd__export_commands() {
     local commands; commands=()
     _describe -t commands 'git-veil export commands' commands "$@"
 }
+(( $+functions[_git-veil__subcmd__export-archive_commands] )) ||
+_git-veil__subcmd__export-archive_commands() {
+    local commands; commands=()
+    _describe -t commands 'git-veil export-archive commands' commands "$@"
+}
 (( $+functions[_git-veil__subcmd__export-pin_commands] )) ||
 _git-veil__subcmd__export-pin_commands() {
     local commands; commands=()
@@ -562,6 +585,7 @@ _git-veil__subcmd__help_commands() {
 'rotate:Re-encrypt every tracked ciphertext to the current keyring' \
 'reveal:Decrypt named tracked files back to plaintext' \
 'cat:Decrypt a single tracked file to stdout' \
+'export-archive:Write the exact decrypted tar.gz archive of a tracked directory to a new path' \
 'changes:Report where plaintext differs from the last hidden version' \
 'repo-id:Show the repository ID derived from the git remote push URL' \
 'whoami:Show the principal git-veil will use for you' \
@@ -620,6 +644,11 @@ _git-veil__subcmd__help__subcmd__error-codes_commands() {
 _git-veil__subcmd__help__subcmd__export_commands() {
     local commands; commands=()
     _describe -t commands 'git-veil help export commands' commands "$@"
+}
+(( $+functions[_git-veil__subcmd__help__subcmd__export-archive_commands] )) ||
+_git-veil__subcmd__help__subcmd__export-archive_commands() {
+    local commands; commands=()
+    _describe -t commands 'git-veil help export-archive commands' commands "$@"
 }
 (( $+functions[_git-veil__subcmd__help__subcmd__export-pin_commands] )) ||
 _git-veil__subcmd__help__subcmd__export-pin_commands() {

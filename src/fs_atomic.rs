@@ -54,6 +54,51 @@ pub fn write_atomic_mode(path: &Path, bytes: &[u8], _mode: u32) -> Result<()> {
     write_atomic_impl(path, bytes, None)
 }
 
+/// Writes `bytes` to a fresh destination created with mode `mode` (Unix),
+/// never truncating or replacing an existing file or symlink.
+///
+/// Unlike [`write_atomic`], the destination is created new (O_EXCL
+/// semantics): if anything already exists at `path` — a regular file, a
+/// directory, or a symlink, including a dangling one — the open fails and
+/// the destination is left untouched. The mode is applied at creation and
+/// then pinned again after the write with [`std::fs::set_permissions`],
+/// so the file lands exactly `mode` regardless of the process umask. For
+/// export-archive, this is the "new file, mode 0600, never overwrite"
+/// contract.
+#[cfg(unix)]
+pub fn write_new_atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true).mode(mode);
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("Failed to create a new file at {}", path.display()))?;
+    file.write_all(bytes)
+        .with_context(|| format!("Failed to write {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("Failed to fsync {}", path.display()))?;
+    drop(file);
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .with_context(|| format!("Failed to set permissions on {}", path.display()))?;
+    Ok(())
+}
+
+/// Non-Unix fallback: Windows ACLs are a different permission model, so
+/// the mode is advisory only and the write is a plain create-new write.
+#[cfg(not(unix))]
+pub fn write_new_atomic_mode(path: &Path, bytes: &[u8], _mode: u32) -> Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file = options
+        .open(path)
+        .with_context(|| format!("Failed to create a new file at {}", path.display()))?;
+    file.write_all(bytes)
+        .with_context(|| format!("Failed to write {}", path.display()))?;
+    file.sync_all()
+        .with_context(|| format!("Failed to fsync {}", path.display()))?;
+    Ok(())
+}
+
 fn write_atomic_impl(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
     let file_name = path.file_name().with_context(|| {
         format!(

@@ -1,0 +1,46 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH git-veil-export-archive 1  "git-veil-export-archive " 
+.SH NAME
+git\-veil\-export\-archive \- Write the exact decrypted tar.gz archive of a tracked directory to a new path
+.SH SYNOPSIS
+\fBgit\-veil export\-archive\fR [\fB\-\-email\fR] [\fB\-\-git\-remote\fR] [\fB\-\-git\-veil\-home\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIDIRECTORY\fR> <\fIOUTPUT\fR> 
+.SH DESCRIPTION
+Write the exact decrypted tar.gz archive of a tracked directory to a new path
+.SH OPTIONS
+.TP
+\fB\-\-email\fR \fI<EMAIL>\fR
+Your email address
+.TP
+\fB\-\-git\-remote\fR \fI<REMOTE>\fR [default: origin]
+Git remote name
+.TP
+\fB\-\-git\-veil\-home\fR \fI<KEY_STORE>\fR
+Key store directory (default: $GIT_VEIL_HOME or $HOME/.git\-veil)
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIDIRECTORY\fR>
+Tracked directory whose decrypted archive to export
+.TP
+<\fIOUTPUT\fR>
+Destination path for the exact decrypted archive bytes
+.SH EXTRA
+Decrypts a tracked directory ciphertext and writes the exact decrypted
+tar.gz archive bytes to a new path, without unpacking or repacking. This
+is the inspection form of reveal: the archive stays one file, the tree is
+never materialised, and nothing is rewritten. The keyring signature is
+verified against the pinned trusted key first, and the named path must be
+tracked with the directory kind (a tracked file is refused \- use cat).
+
+The output path may be outside the repository. Its parent must already
+exist, and the destination must not exist and must not be a symlink. On
+Unix the new file is created mode 0600 and is never overwritten. If the
+output lands inside the repository and is not git\-ignored, the command
+warns with error code 41 but never rewrites ignore rules; the exit stays
+0.
+
+EXAMPLES
+  $ git\-veil export\-archive docs/confidential "$HOME/inspection/confidential.tar.gz"
+  $ git\-veil export\-archive docs/confidential out.tar.gz \-\-email alice@example.com

@@ -729,6 +729,10 @@ neither the plaintext nor its .secret ciphertext is modified. The keyring
 signature is verified against the pinned trusted key first, and the file
 must be tracked with its ciphertext present beside it.
 
+cat is file-only: a tracked directory is refused. Use export-archive to
+write the decrypted directory archive to a path, or reveal to materialise
+the tree.
+
 EXAMPLES
   $ git-veil cat .env
   $ git-veil cat .env --email alice@example.com
@@ -736,6 +740,43 @@ EXAMPLES
     Cat {
         /// File to decrypt
         file: String,
+        /// Your email address
+        #[arg(long)]
+        email: Option<String>,
+        /// Git remote name
+        #[arg(long = "git-remote", default_value = "origin")]
+        remote: String,
+        /// Key store directory (default: $GIT_VEIL_HOME or $HOME/.git-veil)
+        #[arg(long = "git-veil-home")]
+        key_store: Option<PathBuf>,
+    },
+
+    /// Write the exact decrypted tar.gz archive of a tracked directory to a new path
+    #[command(name = "export-archive")]
+    #[command(after_long_help = "\
+Decrypts a tracked directory ciphertext and writes the exact decrypted
+tar.gz archive bytes to a new path, without unpacking or repacking. This
+is the inspection form of reveal: the archive stays one file, the tree is
+never materialised, and nothing is rewritten. The keyring signature is
+verified against the pinned trusted key first, and the named path must be
+tracked with the directory kind (a tracked file is refused - use cat).
+
+The output path may be outside the repository. Its parent must already
+exist, and the destination must not exist and must not be a symlink. On
+Unix the new file is created mode 0600 and is never overwritten. If the
+output lands inside the repository and is not git-ignored, the command
+warns with error code 41 but never rewrites ignore rules; the exit stays
+0.
+
+EXAMPLES
+  $ git-veil export-archive docs/confidential \"$HOME/inspection/confidential.tar.gz\"
+  $ git-veil export-archive docs/confidential out.tar.gz --email alice@example.com
+")]
+    ExportArchive {
+        /// Tracked directory whose decrypted archive to export
+        directory: String,
+        /// Destination path for the exact decrypted archive bytes
+        output: PathBuf,
         /// Your email address
         #[arg(long)]
         email: Option<String>,

@@ -43,6 +43,9 @@ _git__veil() {
             git__veil,export)
                 cmd="git__veil__subcmd__export"
                 ;;
+            git__veil,export-archive)
+                cmd="git__veil__subcmd__export__subcmd__archive"
+                ;;
             git__veil,export-pin)
                 cmd="git__veil__subcmd__export__subcmd__pin"
                 ;;
@@ -127,6 +130,9 @@ _git__veil() {
             git__veil__subcmd__help,export)
                 cmd="git__veil__subcmd__help__subcmd__export"
                 ;;
+            git__veil__subcmd__help,export-archive)
+                cmd="git__veil__subcmd__help__subcmd__export__subcmd__archive"
+                ;;
             git__veil__subcmd__help,export-pin)
                 cmd="git__veil__subcmd__help__subcmd__export__subcmd__pin"
                 ;;
@@ -191,7 +197,7 @@ _git__veil() {
 
     case "${cmd}" in
         git__veil)
-            opts="-h -V --dangerously-skip-permissions-check --tips --help --version init import export forget trust export-pin fingerprint add-key remove-key add-file allow remove-file list hide rotate reveal cat changes repo-id whoami verify-keys list-keys trust-permissions error-codes clean completions manpages help"
+            opts="-h -V --dangerously-skip-permissions-check --tips --help --version init import export forget trust export-pin fingerprint add-key remove-key add-file allow remove-file list hide rotate reveal cat export-archive changes repo-id whoami verify-keys list-keys trust-permissions error-codes clean completions manpages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -386,6 +392,32 @@ _git__veil() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        git__subcmd__veil__subcmd__export__subcmd__archive)
+            opts="-h --email --git-remote --git-veil-home --dangerously-skip-permissions-check --tips --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                --email)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --git-remote)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                --git-veil-home)
+                    COMPREPLY=($(compgen -f "${cur}"))
+                    return 0
+                    ;;
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         git__subcmd__veil__subcmd__export__subcmd__pin)
             opts="-h --outfile --git-remote --git-veil-home --dangerously-skip-permissions-check --tips --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -445,7 +477,7 @@ _git__veil() {
             return 0
             ;;
         git__subcmd__veil__subcmd__help)
-            opts="init import export forget trust export-pin fingerprint add-key remove-key add-file allow remove-file list hide rotate reveal cat changes repo-id whoami verify-keys list-keys trust-permissions error-codes clean completions manpages help"
+            opts="init import export forget trust export-pin fingerprint add-key remove-key add-file allow remove-file list hide rotate reveal cat export-archive changes repo-id whoami verify-keys list-keys trust-permissions error-codes clean completions manpages help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -571,6 +603,20 @@ _git__veil() {
             return 0
             ;;
         git__subcmd__veil__subcmd__help__subcmd__export)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        git__subcmd__veil__subcmd__help__subcmd__export__subcmd__archive)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
