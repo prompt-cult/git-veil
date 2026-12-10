@@ -411,6 +411,8 @@ pub fn remove_empty_directories(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Converts a walked native path to the canonical archive spelling.
+/// Windows separators are structural; literal backslashes remain unsafe.
 fn archive_name_for_pack(path: &Path) -> Result<String> {
     let name = path.to_str().ok_or_else(|| {
         coded(
@@ -421,6 +423,10 @@ fn archive_name_for_pack(path: &Path) -> Result<String> {
             ),
         )
     })?;
+    #[cfg(windows)]
+    let name = name.replace('\\', "/");
+    #[cfg(not(windows))]
+    let name = name.to_owned();
     if name.contains('\\') {
         return Err(coded(
             ExitCode::UnsafePath,
@@ -439,7 +445,7 @@ fn archive_name_for_pack(path: &Path) -> Result<String> {
             ),
         ));
     }
-    Ok(name.to_owned())
+    Ok(name)
 }
 
 /// Writes one ustar header block. The name is guaranteed to fit in the
@@ -1093,6 +1099,22 @@ fn permissions_have_exec_bit(_permissions: fs::Permissions) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_name_for_pack_uses_forward_slashes_for_native_separators() {
+        let path = Path::new("sub").join("config.yml");
+        assert_eq!(
+            archive_name_for_pack(&path).unwrap(),
+            "sub/config.yml".to_owned()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_name_for_pack_rejects_literal_backslash() {
+        let path = Path::new("sub").join(r"config\settings.yml");
+        assert!(archive_name_for_pack(&path).is_err());
+    }
 
     #[test]
     fn canonical_name_rejects_unsafe_forms() {
